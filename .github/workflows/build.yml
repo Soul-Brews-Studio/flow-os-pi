@@ -1,11 +1,18 @@
 # Builds everything from the sources, as on any other computer, tests the parts, and starts both boards in the emulator.
-# The card stays here: LICENCES.md says why nobody passes it on
+# The card stays here: LICENCES.md says why nobody passes it on.
+# By hand ("Run workflow") it can also try everything on one board, with ./prove
 name: build
 on:
   push:
     branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      prove:
+        description: Try everything on this board, too. It takes about half an hour more
+        type: choice
+        options: [none, 3a+, "4"]
+        default: none
 permissions:
   contents: read
 concurrency:
@@ -27,3 +34,11 @@ jobs:
         run: ./run up && ./run sh state && ./run rm
       - name: An emulated Raspberry Pi 3 A+ starts
         run: ./run up --board 3a+ && ./run sh state && ./run rm
+      - name: Everything on one board, with a speech model on its card
+        if: inputs.prove && inputs.prove != 'none'
+        run: tools/ears/get.sh ready && ./build card && PROVE_SIDE=2 ./prove --board "$BOARD"
+        env:
+          BOARD: ${{ inputs.prove }}
+      - name: What the Pis said where something failed
+        if: failure() && inputs.prove && inputs.prove != 'none'
+        run: tail -n 60 .work/proof*/*-failed-*.log
