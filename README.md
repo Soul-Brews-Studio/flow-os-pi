@@ -117,6 +117,16 @@ just prove      # the finished system on both emulated boards: start, sound, USB
 
 `test/live.py` opens the page of the emulated Pi in a real browser, and `test/speech.py` has the long tests of speech to text.
 
+## Credits
+
+- **[Circle](https://github.com/rsta2/circle) by R. Stange (rsta2)** and its contributors: the C++ library that makes programs without an operating system
+  possible on the Raspberry Pi. The start of the Pi, memory, tasks, interrupts, USB, Ethernet, Wi-Fi, TCP/IP and the SD card are Circle's work here, and that of
+  the projects it builds on: Linux, Plan 9, wpa_supplicant and FatFs. Without it there would be no Flow OS. Thank you!
+- We use Circle 51.1.1 with changes of our own, which are in [patches/](patches). If something does not work here, please tell us first, not the author of
+  Circle: it may be our mistake.
+- **[QEMU](https://www.qemu.org)**: the emulated Raspberry Pi on which everything here has been tried.
+- **[OpenThai2.1 ASR Edge](tools/ears) by iApp Technology**: the small speech model that `tools/ears/get.sh ready` fetches.
+
 ## Licence
 
 GPL-3.0-or-later. What else is on the card, and where its sources are: [LICENCES.md](LICENCES.md). Not a product of Raspberry Pi Ltd, Samson Technologies or
