@@ -1,0 +1,37 @@
+# ssh: the shell of the Pi from another computer
+
+The shell and the log, from any computer in your network that has `ssh`. It is off until you name a key that may come in.
+
+1. On your computer: `ssh-keygen -t ed25519`, if there is no file `.ssh/id_ed25519.pub` in your home folder yet. Of the two files that it makes, the one
+   with `.pub` is for others, and the other one never leaves your computer.
+2. Write the line in that `.pub` file into `flow.txt` on the card, up to four of them: `ssh_key = ssh-ed25519 AAAA... you@laptop`. Start the Pi again.
+3. `ssh ADDRESS`. Any user name is right. The first time, `ssh` shows a fingerprint and asks whether this is the right computer: the same one stands
+   in the log on the Pi's own screen (F1) and at its serial port. `http://ADDRESS/log` has it too, but if somebody in your network pretends to be this Pi,
+   that page may be theirs as well.
+
+| | |
+|---|---|
+| `ssh ADDRESS` | the shell, with the log as it is written. `exit` or Ctrl-D ends it |
+| `ssh ADDRESS log` | the answer of one command and nothing else, for a file or another program: `ssh ADDRESS state \| jq .speech` |
+| `printf 'mic\nmem\n' \| ssh ADDRESS` | several commands |
+
+The exit status is 0, or 127 if there is no such command. As long as somebody is logged in, the second line on the screen says who, unless the text is
+switched off (key H). Eight connections fit at the same time.
+
+## What it does not do
+
+There are no passwords, no other kinds of keys, no copying of files (scp, sftp) and no forwarding of ports. Clients need the encryption
+`chacha20-poly1305@openssh.com`: OpenSSH, PuTTY, dropbear and asyncssh have it, paramiko 3.5 has not.
+
+## How safe it is
+
+- The cryptography is not ours. It is from [Monocypher](https://monocypher.org), [mlkem-native](https://github.com/pq-code-package/mlkem-native) and
+  wpa_supplicant. If the client knows ML-KEM (OpenSSH 9.9 and later), the connection is also safe from somebody who records it today and has a quantum
+  computer one day.
+- The server around it is ours ([src/core/ssh.c](src/core/ssh.c), [src/pi/remote.cpp](src/pi/remote.cpp)), and nobody from outside has examined it. Keep the
+  Pi in your own network, and open no way to it from the internet.
+- Whoever has one of the keys in `flow.txt` can do everything in the shell that you can: read what was said, record, start the Pi again.
+- The log says who came in: the name that stands behind the key in `flow.txt`, and the address. Everybody in the network can read it at `/log`. You can change
+  that name to any other one. The log has only letters from a to z: others show as `?`, and a name with none of them as `key 1`.
+- Whoever has the SD card can read the Pi's own key in `ssh.key`: with that one another computer could pretend to be this Pi. The shell and the page do not
+  show it. To get a new key, delete that file.

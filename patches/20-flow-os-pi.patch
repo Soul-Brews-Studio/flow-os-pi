@@ -1,0 +1,1832 @@
+What this system needs and Circle 51.1.1 does not have. December 2026; on top of 10-rpi-vnc-baremetal.patch. GPL-3.0-or-later like Circle; the changes in
+addon/wlan/hostap are under the BSD licence of wpa_supplicant.
+
+- Settings that come from a file on the card, when the system already runs: the layout of the keyboard, USB at full speed.
+- Two networks side by side, one by cable and one through the air. Each has a CNetSubSystem of its own, and Get() finds the one for a kind of device.
+- Wi-Fi: wpa_supplicant takes its configuration from memory, so the password needs no file of its own. A program can ask whether a country is known, and
+  what wpa_supplicant is doing, on which frequency, and how loud the network is.
+- A kind of memory for the frame buffer, in which the processor may collect what it writes.
+- Sound input at the pins (I2S): up to eight DMA buffers, so that an interrupt may be late; Stop(), which also works when the clock has stopped; IsOverrun()
+  says that something was lost. A codec can make the clocks.
+- Two codecs with microphones: the WM8960 now also makes the clocks and says what it is; the TLV320AIC3104 is new.
+- USB microphones on a Raspberry Pi 3, if no hub has to translate for them (that is what full speed is for).
+- The virtual timer of a core may wake it up on a Raspberry Pi 3 as well. This system lets each core sleep until it has something to do.
+
+diff --git a/addon/wlan/hostap/src/drivers/driver_circle.cpp b/addon/wlan/hostap/src/drivers/driver_circle.cpp
+--- a/addon/wlan/hostap/src/drivers/driver_circle.cpp
++++ b/addon/wlan/hostap/src/drivers/driver_circle.cpp
+@@ -139,6 +139,12 @@ static int is_valid_country_code (const char *alpha2)
+ 	return 0;
+ }
+ 
++// Is the country in this list? associate() needs one that is.
++extern "C" int wpa_driver_circle_knows_country (const char *alpha2)
++{
++	return is_valid_country_code (alpha2);
++}
++
+ static int wpa_driver_circle_get_bssid (void *priv, u8 *bssid)
+ {
+ 	wpa_driver_circle_data *drv = (wpa_driver_circle_data *) priv;
+diff --git a/addon/wlan/hostap/src/l2_packet/l2_packet_circle.cpp b/addon/wlan/hostap/src/l2_packet/l2_packet_circle.cpp
+--- a/addon/wlan/hostap/src/l2_packet/l2_packet_circle.cpp
++++ b/addon/wlan/hostap/src/l2_packet/l2_packet_circle.cpp
+@@ -21,6 +21,7 @@ extern "C" {
+ 
+ }
+ 
++#include <circle/netdevice.h>
+ #include <circle/net/netsubsystem.h>
+ #include <circle/net/netdevlayer.h>
+ #include <circle/net/linklayer.h>
+@@ -63,11 +64,12 @@ l2_packet_data * l2_packet_init (const char *ifname, const u8 *own_addr, unsigne
+ 
+ 	auth_active = 0;
+ 
+-	const CMACAddress *mac = CNetSubSystem::Get ()->GetNetDeviceLayer ()->GetMACAddress ();
++	CNetSubSystem *net = CNetSubSystem::Get (NetDeviceTypeWLAN);
++	const CMACAddress *mac = net->GetNetDeviceLayer ()->GetMACAddress ();
+ 	assert (mac != 0);
+ 	mac->CopyTo (l2->own_addr);
+ 
+-	l2->link = CNetSubSystem::Get ()->GetLinkLayer ();
++	l2->link = net->GetLinkLayer ();
+ 	assert (l2->link != 0);
+ 	if (!l2->link->EnableReceiveRaw (protocol))
+ 	{
+diff --git a/addon/wlan/hostap/src/utils/config.c b/addon/wlan/hostap/src/utils/config.c
+--- a/addon/wlan/hostap/src/utils/config.c
++++ b/addon/wlan/hostap/src/utils/config.c
+@@ -12,6 +12,29 @@
+ #include "common.h"
+ 
+ 
++#ifdef __circle__
++/* What is left of a configuration that is in memory, see wpa_config_read() */
++const char *wpa_config_text;
++
++char * wpa_config_gets(char *s, int size, FIL *f)
++{
++	int n = 0;
++
++	if (wpa_config_text == NULL)
++		return f_gets(s, size, f);
++
++	while (n < size - 1 && *wpa_config_text != '\0') {
++		s[n] = *wpa_config_text++;
++		if (s[n++] == '\n')
++			break;
++	}
++	s[n] = '\0';
++
++	return n > 0 ? s : NULL;
++}
++#endif
++
++
+ static int newline_terminated(const char *buf, size_t buflen)
+ {
+ 	size_t len = os_strlen(buf);
+diff --git a/addon/wlan/hostap/src/utils/config.h b/addon/wlan/hostap/src/utils/config.h
+--- a/addon/wlan/hostap/src/utils/config.h
++++ b/addon/wlan/hostap/src/utils/config.h
+@@ -15,7 +15,10 @@
+ #define FILE	FIL
+ 
+ #define fclose	f_close
+-#define fgets	f_gets
++#define fgets	wpa_config_gets
++
++extern const char *wpa_config_text;
++char * wpa_config_gets(char *s, int size, FIL *f);
+ #endif
+ 
+ /**
+diff --git a/addon/wlan/hostap/wpa_supplicant/config_file.c b/addon/wlan/hostap/wpa_supplicant/config_file.c
+--- a/addon/wlan/hostap/wpa_supplicant/config_file.c
++++ b/addon/wlan/hostap/wpa_supplicant/config_file.c
+@@ -331,9 +331,14 @@ struct wpa_config * wpa_config_read(const char *name, struct wpa_config *cfgp,
+ 	while (cred_tail && cred_tail->next)
+ 		cred_tail = cred_tail->next;
+ 
+-	wpa_printf(MSG_DEBUG, "Reading configuration file '%s'", name);
+ #ifdef __circle__
+-	res = f_open (f, name, FA_READ);
++	/*
++	 * A name with a line break in it is the configuration itself. This way
++	 * the password does not need a file of its own.
++	 */
++	os_memset(f, 0, sizeof(*f));
++	wpa_config_text = os_strchr(name, '\n') ? name : NULL;
++	res = wpa_config_text ? FR_OK : f_open (f, name, FA_READ);
+ 	if (res != FR_OK) {
+ #else
+ 	f = fopen(name, "r");
+@@ -406,6 +411,9 @@ struct wpa_config * wpa_config_read(const char *name, struct wpa_config *cfgp,
+ 	}
+ 
+ 	fclose(f);
++#ifdef __circle__
++	wpa_config_text = NULL;
++#endif
+ 
+ 	config->ssid = head;
+ 	wpa_config_debug_dump_networks(config);
+diff --git a/addon/wlan/hostap/wpa_supplicant/main_circle.cpp b/addon/wlan/hostap/wpa_supplicant/main_circle.cpp
+--- a/addon/wlan/hostap/wpa_supplicant/main_circle.cpp
++++ b/addon/wlan/hostap/wpa_supplicant/main_circle.cpp
+@@ -20,6 +20,8 @@ extern "C" {
+ 
+ #include "common.h"
+ #include "wpa_supplicant_i.h"
++#include "config.h"
++#include "bss.h"
+ 
+ }
+ 
+@@ -34,6 +36,29 @@ int wpa_supplicant_is_connected (void)
+ 	return global->ifaces->wpa_state == WPA_COMPLETED;
+ }
+ 
++// What a status line wants to know: the state in words, and if it has a network, on which frequency (MHz) and how loud (dBm).
++// failures: how often in a row the network has refused the password
++const char *wpa_supplicant_status (int *freq, int *level, int *failures)
++{
++	*freq = *level = *failures = 0;
++	if (   global == NULL
++	    || global->ifaces == NULL)
++		return "OFF";
++
++	struct wpa_supplicant *wpa_s = global->ifaces;
++	if (wpa_s->current_bss != NULL)
++	{
++		*freq = wpa_s->current_bss->freq;
++		*level = wpa_s->current_bss->level;
++	}
++
++	if (   wpa_s->conf != NULL
++	    && wpa_s->conf->ssid != NULL)
++		*failures = wpa_s->conf->ssid->auth_failures;
++
++	return wpa_supplicant_state_txt (wpa_s->wpa_state);
++}
++
+ int wpa_supplicant_main (const char *confname)
+ {
+ 	struct wpa_interface iface;
+diff --git a/include/circle/dmacommon.h b/include/circle/dmacommon.h
+--- a/include/circle/dmacommon.h
++++ b/include/circle/dmacommon.h
+@@ -67,6 +67,7 @@ typedef void TDMACompletionRoutine (unsigned nChannel, unsigned nBuffer,
+ 	#define CS_PRIORITY_SHIFT		16
+ 		#define DEFAULT_PRIORITY		1
+ 	#define CS_ERROR			(1 << 8)
++	#define CS_WAITING_FOR_OUTSTANDING_WRITES (1 << 6)
+ 	#define CS_INT				(1 << 2)
+ 	#define CS_END				(1 << 1)
+ 	#define CS_ACTIVE			(1 << 0)
+diff --git a/include/circle/koptions.h b/include/circle/koptions.h
+--- a/include/circle/koptions.h
++++ b/include/circle/koptions.h
+@@ -37,9 +37,11 @@ public:
+ 	unsigned GetLogLevel (void) const;
+ 
+ 	const char *GetKeyMap (void) const;
++	void SetKeyMap (const char *pKeyMap);		// two letters, before the first keyboard is found
+ 
+ 	unsigned GetUSBPowerDelay (void) const;
+ 	boolean GetUSBFullSpeed (void) const;
++	void SetUSBFullSpeed (void);			// before the USB controller is initialized
+ 	unsigned GetUSBBoost (void) const;		// bit mask of the following values:
+ #define USB_MIDI_BOOST_NONE			0	// default
+ #define USB_MIDI_BOOST_NO_DELAY_ON_IDLE		1	// do not delay to relax bus (same as "true")
+diff --git a/include/circle/net/netsubsystem.h b/include/circle/net/netsubsystem.h
+--- a/include/circle/net/netsubsystem.h
++++ b/include/circle/net/netsubsystem.h
+@@ -57,7 +57,11 @@ public:
+ 
+ 	const char *GetHostname (void) const;
+ 
+-	static CNetSubSystem *Get (void);
++	TNetDeviceType GetDeviceType (void) const;
++
++	/// \param DeviceType Which one, if there are two (one for Ethernet and one for WLAN)
++	/// \return Pointer to the net subsystem for this device type, the first created one otherwise
++	static CNetSubSystem *Get (TNetDeviceType DeviceType = NetDeviceTypeAny);
+ 
+ private:
+ 	CString		m_Hostname;
+@@ -71,7 +75,10 @@ private:
+ 	boolean		m_bUseDHCP;
+ 	CDHCPClient    *m_pDHCPClient;
+ 
+-	static CNetSubSystem *s_pThis;
++	TNetDeviceType	m_DeviceType;
++
++	static const unsigned MaxInstances = 2;		// one for each device type
++	static CNetSubSystem *s_pThis[MaxInstances];
+ };
+ 
+ #endif
+diff --git a/include/circle/sound/dmasoundbuffers.h b/include/circle/sound/dmasoundbuffers.h
+--- a/include/circle/sound/dmasoundbuffers.h
++++ b/include/circle/sound/dmasoundbuffers.h
+@@ -28,6 +28,8 @@
+ class CDMASoundBuffers	/// Concatenated DMA buffers to be used by sound device drivers
+ {
+ public:
++	static const unsigned MaxBuffers = 8;
++
+ 	enum TState
+ 	{
+ 		StateCreated,
+@@ -54,11 +56,14 @@ public:
+ 	/// \param DREQ DREQ number to be used to pace the transfer
+ 	/// \param nChunkSize Size of a chunk, DMA transferred at once, in number of 32-bit words
+ 	/// \param pInterruptSystem Pointer to the interrupt system
++	/// \param nBuffers Number of buffers (sound input only, must be 2 for sound output),\n
++	///		    with nBuffers-1 chunks the interrupt may be late without a loss
+ 	CDMASoundBuffers (boolean	    bDirectionOut,
+ 			  u32		    nIOAddress,
+ 			  TDREQ		    DREQ,
+ 			  unsigned	    nChunkSize,
+-			  CInterruptSystem *pInterruptSystem);
++			  CInterruptSystem *pInterruptSystem,
++			  unsigned	    nBuffers = 2);
+ 
+ 	~CDMASoundBuffers (void);
+ 
+@@ -71,6 +76,12 @@ public:
+ 	/// \note Does not stop immediately, use IsActive() to check if operation is still running
+ 	void Cancel (void);
+ 
++	/// \brief Stop DMA operation immediately, without waiting for the device
++	/// \note Works also, when the device does not request data any more (e.g. its clock has stopped).
++	/// \note The handler will not be called any more, when this returns.
++	/// \note Must not be called from the handler.
++	void Stop (void);
++
+ 	/// \return Is DMA operation running?
+ 	boolean IsActive (void) const;
+ 
+@@ -81,6 +92,9 @@ private:
+ 	boolean GetNextChunk (boolean bFirstCall);
+ 	boolean PutChunk (void);
+ 
++	unsigned GetActiveBuffer (void) const;		// the DMA controller is working on
++	boolean ResetChannel (void);
++
+ 	void InterruptHandler (void);
+ 	static void InterruptStub (void *pParam);
+ 
+@@ -92,6 +106,7 @@ private:
+ 	TDREQ m_DREQ;
+ 	unsigned m_nChunkSize;
+ 	CInterruptSystem *m_pInterruptSystem;
++	unsigned m_nBuffers;
+ 
+ 	TChunkCompletedHandler *m_pHandler;
+ 	void *m_pParam;
+@@ -100,10 +115,10 @@ private:
+ 	volatile TState m_State;
+ 
+ 	unsigned m_nDMAChannel;
+-	u32 *m_pDMABuffer[2];
+-	TDMAControlBlock *m_pControlBlock[2];
++	u32 *m_pDMABuffer[MaxBuffers];
++	TDMAControlBlock *m_pControlBlock[MaxBuffers];
+ 
+-	unsigned m_nNextBuffer;		// 0 or 1
++	unsigned m_nNextBuffer;		// 0 to m_nBuffers-1
+ 
+ 	CSpinLock m_SpinLock;
+ };
+diff --git a/include/circle/sound/i2ssoundbasedevice.h b/include/circle/sound/i2ssoundbasedevice.h
+--- a/include/circle/sound/i2ssoundbasedevice.h
++++ b/include/circle/sound/i2ssoundbasedevice.h
+@@ -50,9 +50,11 @@ public:
+ 	/// \param nSampleRate	sample rate in Hz
+ 	/// \param nChunkSize	twice the number of samples (words) to be handled\n
+ 	///			with one call to GetChunk() (one word per stereo channel)
+-	/// \param bSlave	enable slave mode (PCM clock and FS clock are inputs)
++	/// \param bSlave	enable slave mode (PCM clock and FS clock are inputs), a codec,\n
++	///			which is initialized via I2C, generates the clocks then (input only)
+ 	/// \param pI2CMaster	pointer to the I2C master object (0 if no I2C DAC init required)
+-	/// \param ucI2CAddress I2C slave address of the DAC (0 for auto probing 0x4C and 0x4D)
++	/// \param ucI2CAddress I2C slave address of the DAC or codec\n
++	///			(0 for auto probing 0x4C, 0x4D, 0x1A and 0x18)
+ 	/// \param DeviceMode	which transfer direction to use?
+ 	/// \param nHWChannels	number of hardware channels (2 or 8 (Raspberry Pi 5 only))
+ 	CI2SSoundBaseDevice (CInterruptSystem *pInterrupt,
+@@ -78,9 +80,20 @@ public:
+ 	/// \note Cancel takes effect after a short delay
+ 	void Cancel (void) override;
+ 
++	/// \brief Stops the I2S and DMA operation immediately
++	/// \note Other than Cancel() this works also in slave mode, when the clock has stopped.
++	/// \note GetChunk() and PutChunk() will not be called any more, when this returns.
++	/// \note Must not be called from GetChunk() or PutChunk(). The device can be started again.
++	void Stop (void);
++
+ 	/// \return Is I2S and DMA operation running?
+ 	boolean IsActive (void) const override;
+ 
++	/// \return Have received samples been lost in the FIFO of the I2S device since Start()?
++	/// \note The left and right channels may be swapped then, until the device is started again.
++	/// \note Can be called from PutChunk().
++	boolean IsOverrun (void) const;
++
+ 	/// \brief Flush sound queue(s)
+ 	void Flush (void) override;
+ 
+@@ -107,6 +120,8 @@ private:
+ 	void RunI2S (void);
+ 	void StopI2S (void);
+ 
++	boolean ClearRXFIFO (void);
++
+ 	static unsigned TXCompletedHandler (boolean bStatus, u32 *pBuffer,
+ 					    unsigned nChunkSize, void *pParam);
+ 	static unsigned RXCompletedHandler (boolean bStatus, u32 *pBuffer,
+diff --git a/include/circle/sound/tlv320aic3104soundcontroller.h b/include/circle/sound/tlv320aic3104soundcontroller.h
+new file mode 100644
+--- /dev/null
++++ b/include/circle/sound/tlv320aic3104soundcontroller.h
+@@ -0,0 +1,97 @@
++//
++// tlv320aic3104soundcontroller.h
++//
++// Circle - A C++ bare metal environment for Raspberry Pi
++// Copyright (C) 2026  The authors of flow-os-pi
++//
++// This program is free software: you can redistribute it and/or modify
++// it under the terms of the GNU General Public License as published by
++// the Free Software Foundation, either version 3 of the License, or
++// (at your option) any later version.
++//
++// This program is distributed in the hope that it will be useful,
++// but WITHOUT ANY WARRANTY; without even the implied warranty of
++// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++// GNU General Public License for more details.
++//
++// You should have received a copy of the GNU General Public License
++// along with this program.  If not, see <http://www.gnu.org/licenses/>.
++//
++#ifndef _circle_sound_tlv320aic3104soundcontroller_h
++#define _circle_sound_tlv320aic3104soundcontroller_h
++
++#include <circle/sound/soundcontroller.h>
++#include <circle/i2cmaster.h>
++#include <circle/types.h>
++
++/// \note This driver supports the sound input from two microphones at LINE1LP and LINE1RP, which are\n
++///	  supplied by MICBIAS, as on the ReSpeaker 2-Mics Pi HAT V2.0. The codec needs a clock of\n
++///	  24.576 MHz at MCLK and generates the clocks of the I2S interface from it (master mode).
++
++class CTLV320AIC3104SoundController : public CSoundController	/// Sound controller for TLV320AIC3104
++{
++public:
++	static const u8 DefaultI2CAddress = 0x18;
++
++public:
++	/// \param pI2CMaster	  Pointer to the I2C master object
++	/// \param uchI2CAddress I2C slave address of the codec (0 for default)
++	/// \param nSampleRate	  Sample rate in Hz (must be 48000)
++	/// \param bOutSupported Sound output will be used (not supported, must be FALSE)
++	/// \param bInSupported  Sound input will be used (must be TRUE)
++	/// \param bMaster	  The codec generates the clocks of the I2S interface (must be TRUE)
++	/// \note Probe() fails, if something is not supported.
++	CTLV320AIC3104SoundController (CI2CMaster *pI2CMaster, u8 uchI2CAddress,
++				       unsigned nSampleRate,
++				       boolean bOutSupported, boolean bInSupported,
++				       boolean bMaster);
++
++	~CTLV320AIC3104SoundController (void);
++
++	/// \return Is there a device on the I2C bus, which has the registers of this codec?
++	/// \note Only reads, so it does not change anything, if there is an other device.
++	boolean IsPresent (void);
++
++	boolean Probe (void) override;
++
++	u32 GetInputProperties (void) const override
++	{
++		return PropertyDirectionSupported;
++	}
++
++	boolean EnableJack (TJack Jack) override;
++
++	const TControlInfo GetControlInfo (TControl Control, TJack Jack,
++					   TChannel Channel) const override;
++	boolean SetControl (TControl Control, TJack Jack, TChannel Channel, int nValue) override;
++
++private:
++	struct TRegister
++	{
++		u8 uchReg;
++		u8 uchValue;
++		u8 uchMask;
++	};
++
++	/// \return Number of registers, which have the given value (ignoring bits, which are not in the mask)
++	unsigned CompareRegs (const TRegister *pRegs, unsigned nRegs);
++
++	boolean ReadReg (u8 uchReg, u8 *pValue);
++	boolean WriteReg (u8 uchReg, u8 uchValue);
++
++	static void Wait (unsigned nMilliSeconds);
++
++private:
++	CI2CMaster *m_pI2CMaster;
++	u8 m_uchI2CAddress;
++	unsigned m_nSampleRate;
++	boolean m_bOutSupported;
++	boolean m_bInSupported;
++	boolean m_bMaster;
++
++	boolean m_bPowered;
++
++	u8 m_uchInVolume[2];
++};
++
++#endif
+diff --git a/include/circle/sound/wm8960soundcontroller.h b/include/circle/sound/wm8960soundcontroller.h
+--- a/include/circle/sound/wm8960soundcontroller.h
++++ b/include/circle/sound/wm8960soundcontroller.h
+@@ -27,8 +27,27 @@
+ class CWM8960SoundController : public CSoundController		/// Sound controller for WM8960
+ {
+ public:
++	static const u8 DefaultI2CAddress = 0x1A;
++
++public:
++	/// \param pI2CMaster	  Pointer to the I2C master object
++	/// \param uchI2CAddress I2C slave address of the codec (0 for default)
++	/// \param nSampleRate	  Sample rate in Hz (44100 or 48000)
++	/// \param bOutSupported Sound output will be used
++	/// \param bInSupported  Sound input will be used
++	/// \param bMaster	  The codec generates the clocks of the I2S interface from its own\n
++	///			  24 MHz crystal, so that no sample can be lost or doubled\n
++	///			  (for sound input only)
+ 	CWM8960SoundController (CI2CMaster *pI2CMaster, u8 uchI2CAddress,
+-				unsigned nSampleRate, boolean bOutSupported, boolean bInSupported);
++				unsigned nSampleRate, boolean bOutSupported, boolean bInSupported,
++				boolean bMaster = FALSE);
++
++	~CWM8960SoundController (void);
++
++	/// \return Is there a device on the I2C bus, which responds like this codec?
++	/// \note Does not change anything in the device. This is only a hint, because\n
++	///	  the registers of this codec cannot be read back.
++	boolean IsPresent (void);
+ 
+ 	boolean Probe (void) override;
+ 
+@@ -60,14 +79,24 @@ public:
+ 	boolean SetControl (TControl Control, TJack Jack, TChannel Channel, int nValue) override;
+ 
+ private:
++	boolean ProbeMaster (void);
++	void PowerDown (void);
++
+ 	boolean WriteReg (u8 nReg, u16 nValue);
+ 
++	static u8 GetInputGain (int ndB);	// for R0 and R1
++
++	static void Wait (unsigned nMilliSeconds);
++
+ private:
+ 	CI2CMaster *m_pI2CMaster;
+ 	u8 m_uchI2CAddress;
+ 	unsigned m_nSampleRate;
+ 	boolean m_bOutSupported;
+ 	boolean m_bInSupported;
++	boolean m_bMaster;
++
++	boolean m_bPowered;		// in master mode only
+ 
+ 	u8 m_uchInVolume[2];
+ };
+diff --git a/lib/interrupt.cpp b/lib/interrupt.cpp
+--- a/lib/interrupt.cpp
++++ b/lib/interrupt.cpp
+@@ -306,7 +306,8 @@ void CInterruptSystem::InterruptHandler (void)
+ 
+ #if RASPPI >= 2
+ 	u32 nLocalPending = read32 (ARM_LOCAL_IRQ_PENDING0);
+-	assert (!(nLocalPending & ~(1 << 1 | 0xF << 4 | 1 << 8)));
++	// Bit 3 is the virtual timer: a program may let it wake up a core, and then it needs nothing else
++	assert (!(nLocalPending & ~(1 << 1 | 1 << 3 | 0xF << 4 | 1 << 8)));
+ 	if (nLocalPending & (1 << 1))		// the only implemented local IRQ so far
+ 	{
+ 		s_pThis->CallIRQHandler (ARM_IRQLOCAL0_CNTPNS);
+diff --git a/lib/koptions.cpp b/lib/koptions.cpp
+--- a/lib/koptions.cpp
++++ b/lib/koptions.cpp
+@@ -253,6 +253,13 @@ const char *CKernelOptions::GetKeyMap (void) const
+ 	return m_KeyMap;
+ }
+ 
++void CKernelOptions::SetKeyMap (const char *pKeyMap)
++{
++	assert (pKeyMap != 0);
++	strncpy (m_KeyMap, pKeyMap, sizeof m_KeyMap-1);
++	m_KeyMap[sizeof m_KeyMap-1] = '\0';
++}
++
+ unsigned CKernelOptions::GetUSBPowerDelay (void) const
+ {
+ 	return m_nUSBPowerDelay;
+@@ -263,6 +270,11 @@ boolean CKernelOptions::GetUSBFullSpeed (void) const
+ 	return m_bUSBFullSpeed;
+ }
+ 
++void CKernelOptions::SetUSBFullSpeed (void)
++{
++	m_bUSBFullSpeed = TRUE;
++}
++
+ unsigned CKernelOptions::GetUSBBoost (void) const
+ {
+ 	return m_nUSBBoost;
+diff --git a/lib/memory64.cpp b/lib/memory64.cpp
+--- a/lib/memory64.cpp
++++ b/lib/memory64.cpp
+@@ -182,7 +182,8 @@ void CMemorySystem::EnableMMU (void)
+ 
+ 	u64 nMAIR_EL1 =   0xFF << ATTRINDX_NORMAL*8	// inner/outer write-back non-transient, allocating
+ 	                | 0x04 << ATTRINDX_DEVICE*8	// Device-nGnRE
+-	                | 0x00 << ATTRINDX_COHERENT*8;	// Device-nGnRnE
++	                | 0x00 << ATTRINDX_COHERENT*8	// Device-nGnRnE
++	                | 0x44 << 3*8;			// for a frame buffer: Normal, not cached, collects writes
+ 	asm volatile ("msr mair_el1, %0" : : "r" (nMAIR_EL1));
+ 
+ 	assert (m_pTranslationTable != 0);
+diff --git a/lib/net/netdevlayer.cpp b/lib/net/netdevlayer.cpp
+--- a/lib/net/netdevlayer.cpp
++++ b/lib/net/netdevlayer.cpp
+@@ -48,13 +48,16 @@ CNetDeviceLayer::~CNetDeviceLayer (void)
+ 
+ boolean CNetDeviceLayer::Initialize (boolean bWaitForActivate)
+ {
++	// The net subsystem for WLAN leaves the Ethernet device alone, it may belong to another one
+ #if RASPPI == 4
+-	if (!m_Bcm54213.Initialize ())
++	if (   m_DeviceType != NetDeviceTypeWLAN
++	    && !m_Bcm54213.Initialize ())
+ 	{
+ 		return FALSE;
+ 	}
+ #elif RASPPI >= 5
+-	if (!m_MACB.Initialize ())
++	if (   m_DeviceType != NetDeviceTypeWLAN
++	    && !m_MACB.Initialize ())
+ 	{
+ 		return FALSE;
+ 	}
+diff --git a/lib/net/netsubsystem.cpp b/lib/net/netsubsystem.cpp
+--- a/lib/net/netsubsystem.cpp
++++ b/lib/net/netsubsystem.cpp
+@@ -23,7 +23,7 @@
+ #include <circle/sched/scheduler.h>
+ #include <assert.h>
+ 
+-CNetSubSystem *CNetSubSystem::s_pThis = 0;
++CNetSubSystem *CNetSubSystem::s_pThis[MaxInstances] = {0};
+ 
+ CNetSubSystem::CNetSubSystem (const u8 *pIPAddress, const u8 *pNetMask, const u8 *pDefaultGateway,
+ 			      const u8 *pDNSServer, const char *pHostname, TNetDeviceType DeviceType)
+@@ -33,10 +33,16 @@ CNetSubSystem::CNetSubSystem (const u8 *pIPAddress, const u8 *pNetMask, const u8
+ 	m_NetworkLayer (&m_Config, &m_LinkLayer),
+ 	m_TransportLayer (&m_Config, &m_NetworkLayer),
+ 	m_bUseDHCP (pIPAddress == 0 ? TRUE : FALSE),
+-	m_pDHCPClient (0)
++	m_pDHCPClient (0),
++	m_DeviceType (DeviceType)
+ {
+-	assert (s_pThis == 0);
+-	s_pThis = this;
++	// Two net subsystems work side by side, when they do not share a net device
++	assert (s_pThis[1] == 0);
++	assert (   s_pThis[0] == 0
++		|| (   DeviceType != NetDeviceTypeAny
++		    && s_pThis[0]->m_DeviceType != NetDeviceTypeAny
++		    && s_pThis[0]->m_DeviceType != DeviceType));
++	s_pThis[s_pThis[0] == 0 ? 0 : 1] = this;
+ 
+ 	m_Config.SetDHCP (m_bUseDHCP);
+ 
+@@ -59,7 +65,12 @@ CNetSubSystem::CNetSubSystem (const u8 *pIPAddress, const u8 *pNetMask, const u8
+ 
+ CNetSubSystem::~CNetSubSystem (void)
+ {
+-	s_pThis = 0;
++	if (s_pThis[0] == this)
++	{
++		s_pThis[0] = s_pThis[1];
++	}
++
++	s_pThis[1] = 0;
+ }
+ 
+ boolean CNetSubSystem::Initialize (boolean bWaitForActivate)
+@@ -106,7 +117,8 @@ boolean CNetSubSystem::Initialize (boolean bWaitForActivate)
+ 
+ void CNetSubSystem::Process (void)
+ {
+-	if (s_pThis == 0)
++	if (   s_pThis[0] != this
++	    && s_pThis[1] != this)
+ 	{
+ 		return;
+ 	}
+@@ -178,8 +190,20 @@ const char *CNetSubSystem::GetHostname (void) const
+ 	return m_Hostname;
+ }
+ 
+-CNetSubSystem *CNetSubSystem::Get (void)
++TNetDeviceType CNetSubSystem::GetDeviceType (void) const
++{
++	return m_DeviceType;
++}
++
++CNetSubSystem *CNetSubSystem::Get (TNetDeviceType DeviceType)
+ {
+-	assert (s_pThis != 0);
+-	return s_pThis;
++	assert (s_pThis[0] != 0);
++
++	if (   s_pThis[1] != 0
++	    && s_pThis[1]->m_DeviceType == DeviceType)
++	{
++		return s_pThis[1];
++	}
++
++	return s_pThis[0];
+ }
+diff --git a/lib/sound/Makefile b/lib/sound/Makefile
+--- a/lib/sound/Makefile
++++ b/lib/sound/Makefile
+@@ -25,7 +25,8 @@ all: libsound.a
+ include $(CIRCLEHOME)/Rules.mk
+ 
+ OBJS	= soundbasedevice.o pwmsounddevice.o hdmisoundbasedevice.o \
+-	  pcm512xsoundcontroller.o wm8960soundcontroller.o
++	  pcm512xsoundcontroller.o wm8960soundcontroller.o \
++	  tlv320aic3104soundcontroller.o
+ 
+ ifneq ($(strip $(RASPPI)),5)
+ OBJS	+= dmasoundbuffers.o i2ssoundbasedevice.o pwmsoundbasedevice.o
+@@ -33,7 +34,7 @@ else
+ OBJS	+= i2ssoundbasedevice-rp1.o pwmsoundbasedevice-rp1.o
+ endif
+ 
+-ifneq ($(filter 4 5,$(RASPPI)),)
++ifneq ($(filter 3 4 5,$(RASPPI)),)
+ OBJS	+= usbsoundbasedevice.o usbsoundcontroller.o
+ endif
+ 
+diff --git a/lib/sound/dmasoundbuffers.cpp b/lib/sound/dmasoundbuffers.cpp
+--- a/lib/sound/dmasoundbuffers.cpp
++++ b/lib/sound/dmasoundbuffers.cpp
+@@ -28,23 +28,30 @@
+ #include <circle/new.h>
+ #include <assert.h>
+ 
++#define DMA_TIMEOUT_US		100		// for things, which take less than a microsecond
++
+ CDMASoundBuffers::CDMASoundBuffers (boolean	      bDirectionOut,
+ 				    u32		      nIOAddress,
+ 				    TDREQ	      DREQ,
+ 				    unsigned	      nChunkSize,
+-				    CInterruptSystem *pInterruptSystem)
++				    CInterruptSystem *pInterruptSystem,
++				    unsigned	      nBuffers)
+ :	m_bDirectionOut {bDirectionOut},
+ 	m_nIOAddress {nIOAddress},
+ 	m_DREQ {DREQ},
+ 	m_nChunkSize {nChunkSize},
+ 	m_pInterruptSystem {pInterruptSystem},
++	m_nBuffers {nBuffers},
+ 	m_pHandler {0},
+ 	m_bIRQConnected {FALSE},
+ 	m_State {StateCreated},
+ 	m_nDMAChannel {DMA_CHANNEL_MAX+1},
+-	m_pDMABuffer {nullptr, nullptr},
+-	m_pControlBlock {nullptr, nullptr}
++	m_pDMABuffer {nullptr},
++	m_pControlBlock {nullptr},
++	m_nNextBuffer {0}
+ {
++	assert (2 <= m_nBuffers && m_nBuffers <= MaxBuffers);
++	assert (!m_bDirectionOut || m_nBuffers == 2);
+ }
+ 
+ CDMASoundBuffers::~CDMASoundBuffers (void)
+@@ -61,13 +68,9 @@ CDMASoundBuffers::~CDMASoundBuffers (void)
+ 			m_pInterruptSystem->DisconnectIRQ (ARM_IRQ_DMA0+m_nDMAChannel);
+ 		}
+ 
+-		PeripheralEntry ();
++		ResetChannel ();
+ 
+-		write32 (ARM_DMACHAN_CS (m_nDMAChannel), CS_RESET);
+-		while (read32 (ARM_DMACHAN_CS (m_nDMAChannel)) & CS_RESET)
+-		{
+-			// do nothing
+-		}
++		PeripheralEntry ();
+ 
+ 		write32 (ARM_DMA_ENABLE, read32 (ARM_DMA_ENABLE) & ~(1 << m_nDMAChannel));
+ 
+@@ -78,10 +81,11 @@ CDMASoundBuffers::~CDMASoundBuffers (void)
+ 		m_nDMAChannel = DMA_CHANNEL_MAX+1;
+ 	}
+ 
+-	delete m_pControlBlock[0];
+-	delete m_pControlBlock[1];
+-	delete [] m_pDMABuffer[0];
+-	delete [] m_pDMABuffer[1];
++	for (unsigned i = 0; i < m_nBuffers; i++)
++	{
++		delete m_pControlBlock[i];
++		delete [] m_pDMABuffer[i];
++	}
+ }
+ 
+ boolean CDMASoundBuffers::Start (TChunkCompletedHandler *pHandler, void *pParam)
+@@ -98,23 +102,24 @@ boolean CDMASoundBuffers::Start (TChunkCompletedHandler *pHandler, void *pParam)
+ 		}
+ 
+ 		// setup and concatenate DMA buffers and control blocks
+-		if (   !SetupDMAControlBlock (0)
+-		    || !SetupDMAControlBlock (1))
++		for (unsigned i = 0; i < m_nBuffers; i++)
+ 		{
+-			m_State = StateFailed;
++			if (!SetupDMAControlBlock (i))
++			{
++				m_State = StateFailed;
+ 
+-			return FALSE;
++				return FALSE;
++			}
+ 		}
+ 
+-		m_pControlBlock[0]->nNextControlBlockAddress =
+-			BUS_ADDRESS ((uintptr) m_pControlBlock[1]);
+-		m_pControlBlock[1]->nNextControlBlockAddress =
+-			BUS_ADDRESS ((uintptr) m_pControlBlock[0]);
++		for (unsigned i = 0; i < m_nBuffers; i++)
++		{
++			m_pControlBlock[i]->nNextControlBlockAddress =
++				BUS_ADDRESS ((uintptr) m_pControlBlock[(i+1) % m_nBuffers]);
+ 
+-		CleanAndInvalidateDataCacheRange ((uintptr) m_pControlBlock[0],
+-						  sizeof (TDMAControlBlock));
+-		CleanAndInvalidateDataCacheRange ((uintptr) m_pControlBlock[1],
+-						  sizeof (TDMAControlBlock));
++			CleanAndInvalidateDataCacheRange ((uintptr) m_pControlBlock[i],
++							  sizeof (TDMAControlBlock));
++		}
+ 
+ 		// enable and reset DMA channel
+ 		PeripheralEntry ();
+@@ -123,13 +128,14 @@ boolean CDMASoundBuffers::Start (TChunkCompletedHandler *pHandler, void *pParam)
+ 		write32 (ARM_DMA_ENABLE, read32 (ARM_DMA_ENABLE) | (1 << m_nDMAChannel));
+ 		CTimer::SimpleusDelay (1000);
+ 
+-		write32 (ARM_DMACHAN_CS (m_nDMAChannel), CS_RESET);
+-		while (read32 (ARM_DMACHAN_CS (m_nDMAChannel)) & CS_RESET)
++		PeripheralExit ();
++
++		if (!ResetChannel ())
+ 		{
+-			// do nothing
+-		}
++			m_State = StateFailed;
+ 
+-		PeripheralExit ();
++			return FALSE;
++		}
+ 
+ 		// connect IRQ
+ 		assert (!m_bIRQConnected);
+@@ -156,6 +162,17 @@ boolean CDMASoundBuffers::Start (TChunkCompletedHandler *pHandler, void *pParam)
+ 		return FALSE;
+ 	}
+ 
++	if (!m_bDirectionOut)
++	{
++		// The buffers belong to the DMA controller from here on. It writes to the
++		// memory, past the cache.
++		for (unsigned i = 0; i < m_nBuffers; i++)
++		{
++			CleanAndInvalidateDataCacheRange ((uintptr) m_pDMABuffer[i],
++							  m_nChunkSize * sizeof (u32));
++		}
++	}
++
+ 	m_State = StateRunning;
+ 
+ 	// start DMA
+@@ -207,6 +224,24 @@ void CDMASoundBuffers::Cancel (void)
+ 	m_SpinLock.Release ();
+ }
+ 
++void CDMASoundBuffers::Stop (void)
++{
++	if (   m_State == StateCreated
++	    || m_nDMAChannel > DMA_CHANNEL_MAX
++	    || !m_bIRQConnected)
++	{
++		return;
++	}
++
++	// The interrupt handler holds this lock too. So it is not running from here on,
++	// and will find nothing to do, if it was already waiting for the lock.
++	m_SpinLock.Acquire ();
++
++	m_State = ResetChannel () ? StateIdle : StateFailed;
++
++	m_SpinLock.Release ();
++}
++
+ boolean CDMASoundBuffers::IsActive (void) const
+ {
+ 	TState State = m_State;
+@@ -222,18 +257,14 @@ void CDMASoundBuffers::ZeroBuffers(void)
+ 
+ 	m_SpinLock.Acquire();
+ 
+-	if (m_pDMABuffer[0] != nullptr)
+-	{
+-		memset(m_pDMABuffer[0], 0, m_nChunkSize * sizeof(u32));
+-		CleanAndInvalidateDataCacheRange((uintptr) m_pDMABuffer[0],
+-						 m_nChunkSize * sizeof(u32));
+-	}
+-
+-	if (m_pDMABuffer[1] != nullptr)
++	for (unsigned i = 0; i < m_nBuffers; i++)
+ 	{
+-		memset(m_pDMABuffer[1], 0, m_nChunkSize * sizeof(u32));
+-		CleanAndInvalidateDataCacheRange((uintptr) m_pDMABuffer[1],
+-						 m_nChunkSize * sizeof(u32));
++		if (m_pDMABuffer[i] != nullptr)
++		{
++			memset(m_pDMABuffer[i], 0, m_nChunkSize * sizeof(u32));
++			CleanAndInvalidateDataCacheRange((uintptr) m_pDMABuffer[i],
++							 m_nChunkSize * sizeof(u32));
++		}
+ 	}
+ 
+ 	m_SpinLock.Release();
+@@ -277,7 +308,7 @@ boolean CDMASoundBuffers::GetNextChunk (boolean bFirstCall)
+ 
+ boolean CDMASoundBuffers::PutChunk (void)
+ {
+-	assert (m_nNextBuffer <= 1);
++	assert (m_nNextBuffer < m_nBuffers);
+ 	assert (m_pDMABuffer[m_nNextBuffer] != 0);
+ 
+ 	// TODO: must not write DMA buffer from handler (read-only)
+@@ -287,42 +318,127 @@ boolean CDMASoundBuffers::PutChunk (void)
+ 	assert (m_pHandler != 0);
+ 	(*m_pHandler) (TRUE, m_pDMABuffer[m_nNextBuffer], m_nChunkSize, m_pParam);
+ 
+-	m_nNextBuffer ^= 1;
++	if (++m_nNextBuffer == m_nBuffers)
++	{
++		m_nNextBuffer = 0;
++	}
+ 
+ 	return TRUE;
+ }
+ 
+-void CDMASoundBuffers::InterruptHandler (void)
++unsigned CDMASoundBuffers::GetActiveBuffer (void) const
++{
++	PeripheralEntry ();
++
++	u32 nControlBlock = read32 (ARM_DMACHAN_CONBLK_AD (m_nDMAChannel));
++
++	// With CS_WAIT_FOR_OUTSTANDING_WRITES the next address is loaded, before the last words of a buffer
++	// have arrived in memory. Its interrupt comes after them, and we reset this below, so wait for it.
++	unsigned nStartTicks = CTimer::GetClockTicks ();
++	while (   (read32 (ARM_DMACHAN_CS (m_nDMAChannel)) & CS_WAITING_FOR_OUTSTANDING_WRITES)
++	       && CTimer::GetClockTicks () - nStartTicks < DMA_TIMEOUT_US)
++	{
++		// do nothing
++	}
++
++	PeripheralExit ();
++
++	for (unsigned i = 0; i < m_nBuffers; i++)
++	{
++		if (nControlBlock == BUS_ADDRESS ((uintptr) m_pControlBlock[i]))
++		{
++			return i;
++		}
++	}
++
++	return m_nBuffers;			// DMA has been terminated
++}
++
++boolean CDMASoundBuffers::ResetChannel (void)
+ {
+ 	assert (m_nDMAChannel <= DMA_CHANNEL_MAX);
+ 
+ 	PeripheralEntry ();
+ 
+-#ifndef NDEBUG
+-	u32 nIntStatus = read32 (ARM_DMA_INT_STATUS);
+-#endif
+-	u32 nIntMask = 1 << m_nDMAChannel;
+-	assert (nIntStatus & nIntMask);
+-	write32 (ARM_DMA_INT_STATUS, nIntMask);
++	// Pause the channel, and let it finish the transfer of a word, which is already on its way
++	write32 (ARM_DMACHAN_CS (m_nDMAChannel), CS_WAIT_FOR_OUTSTANDING_WRITES);
++
++	unsigned nStartTicks = CTimer::GetClockTicks ();
++	while (   (read32 (ARM_DMACHAN_CS (m_nDMAChannel)) & CS_WAITING_FOR_OUTSTANDING_WRITES)
++	       && CTimer::GetClockTicks () - nStartTicks < DMA_TIMEOUT_US)
++	{
++		// do nothing
++	}
++
++	write32 (ARM_DMACHAN_CS (m_nDMAChannel), CS_RESET);
++
++	boolean bOK = TRUE;
++	nStartTicks = CTimer::GetClockTicks ();
++	while (read32 (ARM_DMACHAN_CS (m_nDMAChannel)) & CS_RESET)
++	{
++		if (CTimer::GetClockTicks () - nStartTicks >= DMA_TIMEOUT_US)
++		{
++			bOK = FALSE;
++
++			break;
++		}
++	}
++
++	// There may be an interrupt, which nobody has handled so far
++	write32 (ARM_DMACHAN_CS (m_nDMAChannel), CS_INT | CS_END);
++	write32 (ARM_DMA_INT_STATUS, 1 << m_nDMAChannel);
++
++	PeripheralExit ();
++
++	return bOK;
++}
++
++void CDMASoundBuffers::InterruptHandler (void)
++{
++	assert (m_nDMAChannel <= DMA_CHANNEL_MAX);
++
++	m_SpinLock.Acquire ();
++
++	// Which buffer is in use has to be known, before the interrupt is reset. If one more buffer
++	// gets completed in between, it will be handled with the next interrupt.
++	unsigned nActiveBuffer = 0;
++	if (   m_State == StateRunning
++	    && !m_bDirectionOut)
++	{
++		nActiveBuffer = GetActiveBuffer ();
++	}
++
++	PeripheralEntry ();
+ 
+ 	u32 nCS = read32 (ARM_DMACHAN_CS (m_nDMAChannel));
+-	assert (nCS & CS_INT);
+-	write32 (ARM_DMACHAN_CS (m_nDMAChannel), nCS);	// reset CS_INT
++	if (nCS & CS_INT)
++	{
++		write32 (ARM_DMA_INT_STATUS, 1 << m_nDMAChannel);
++		write32 (ARM_DMACHAN_CS (m_nDMAChannel), nCS);	// reset CS_INT
++	}
+ 
+ 	PeripheralExit ();
+ 
++	if (   !(nCS & CS_INT)			// nothing for this channel,
++	    || !IsActive ())			// or Stop() was faster
++	{
++		m_SpinLock.Release ();
++
++		return;
++	}
++
+ 	if (nCS & CS_ERROR)
+ 	{
+ 		m_State = StateFailed;
+ 
++		m_SpinLock.Release ();
++
+ 		assert (m_pHandler != 0);
+ 		(*m_pHandler) (FALSE, 0, 0, m_pParam);
+ 
+ 		return;
+ 	}
+ 
+-	m_SpinLock.Acquire ();
+-
+ 	switch (m_State)
+ 	{
+ 	case StateRunning:
+@@ -333,12 +449,16 @@ void CDMASoundBuffers::InterruptHandler (void)
+ 				break;
+ 			}
+ 		}
+-		else
++		else if (nActiveBuffer < m_nBuffers)
+ 		{
+-			if (PutChunk ())
++			// Normally one buffer has been completed. There are more, if this interrupt was late.
++			// If it was so late, that the DMA controller has overwritten buffers, these are lost.
++			while (m_nNextBuffer != nActiveBuffer)
+ 			{
+-				break;
++				PutChunk ();
+ 			}
++
++			break;
+ 		}
+ 		// fall through
+ 
+@@ -372,7 +492,7 @@ void CDMASoundBuffers::InterruptStub (void *pParam)
+ 
+ boolean CDMASoundBuffers::SetupDMAControlBlock (unsigned nID)
+ {
+-	assert (nID <= 1);
++	assert (nID < m_nBuffers);
+ 
+ 	assert (m_nChunkSize > 0);
+ 	m_pDMABuffer[nID] = new (HEAP_DMA30) u32[m_nChunkSize];
+diff --git a/lib/sound/i2ssoundbasedevice.cpp b/lib/sound/i2ssoundbasedevice.cpp
+--- a/lib/sound/i2ssoundbasedevice.cpp
++++ b/lib/sound/i2ssoundbasedevice.cpp
+@@ -36,6 +36,16 @@
+ 
+ #define CHANS			2			// 2 I2S stereo channels
+ #define CHANLEN			32			// width of a channel slot in bits
++#define FIFO_WORDS		64			// depth of the RX FIFO
++
++// The interrupt of a small RX chunk may be late (e.g. because the interrupt handler of an other
++// device takes a while). This should not cause a loss, so there are more buffers for small chunks.
++#define RX_BUFFER_WORDS		4096
++#define RX_BUFFERS(chunk)	(  RX_BUFFER_WORDS / (chunk) < 2				\
++				 ? 2								\
++				 : (  RX_BUFFER_WORDS / (chunk) > CDMASoundBuffers::MaxBuffers	\
++				    ? CDMASoundBuffers::MaxBuffers				\
++				    : RX_BUFFER_WORDS / (chunk)))
+ 
+ //
+ // PCM / I2S registers
+@@ -44,8 +54,10 @@
+ #define CS_A_SYNC		(1 << 24)
+ #define CS_A_RXSEX		(1 << 23)
+ #define CS_A_TXE		(1 << 21)
++#define CS_A_RXD		(1 << 20)
+ #define CS_A_TXD		(1 << 19)
+ #define CS_A_TXW		(1 << 17)
++#define CS_A_RXERR		(1 << 16)
+ #define CS_A_TXERR		(1 << 15)
+ #define CS_A_TXSYNC		(1 << 13)
+ #define CS_A_DMAEN		(1 << 9)
+@@ -104,7 +116,8 @@ CI2SSoundBaseDevice::CI2SSoundBaseDevice (CInterruptSystem *pInterrupt,
+ 	m_Clock (GPIOClockPCM, GPIOClockSourcePLLD),
+ 	m_bError (FALSE),
+ 	m_TXBuffers (TRUE, ARM_PCM_FIFO_A, DREQSourcePCMTX, nChunkSize, pInterrupt),
+-	m_RXBuffers (FALSE, ARM_PCM_FIFO_A, DREQSourcePCMRX, nChunkSize, pInterrupt),
++	m_RXBuffers (FALSE, ARM_PCM_FIFO_A, DREQSourcePCMRX, nChunkSize, pInterrupt,
++		     RX_BUFFERS (nChunkSize)),
+ 	m_bControllerInited (FALSE),
+ 	m_pController (nullptr)
+ {
+@@ -178,6 +191,14 @@ boolean CI2SSoundBaseDevice::Start (void)
+ 		m_bControllerInited = TRUE;
+ 	}
+ 
++	if (   m_DeviceMode != DeviceModeTXOnly
++	    && !ClearRXFIFO ())
++	{
++		m_bError = TRUE;
++
++		return FALSE;
++	}
++
+ 	// enable I2S DMA operation
+ 	PeripheralEntry ();
+ 
+@@ -250,6 +271,30 @@ void CI2SSoundBaseDevice::Cancel (void)
+ 	}
+ }
+ 
++void CI2SSoundBaseDevice::Stop (void)
++{
++	PeripheralEntry ();
++
++	write32 (ARM_PCM_CS_A, read32 (ARM_PCM_CS_A) & ~(CS_A_TXON | CS_A_RXON));
++	write32 (ARM_PCM_CS_A, read32 (ARM_PCM_CS_A) & ~CS_A_DMAEN);
++
++	PeripheralExit ();
++
++	m_TXBuffers.Stop ();
++	m_RXBuffers.Stop ();
++}
++
++boolean CI2SSoundBaseDevice::IsOverrun (void) const
++{
++	PeripheralEntry ();
++
++	boolean bResult = !!(read32 (ARM_PCM_CS_A) & CS_A_RXERR);
++
++	PeripheralExit ();
++
++	return bResult;
++}
++
+ boolean CI2SSoundBaseDevice::IsActive (void) const
+ {
+ 	if (   m_DeviceMode != DeviceModeRXOnly
+@@ -379,6 +424,31 @@ void CI2SSoundBaseDevice::RunI2S (void)
+ 	PeripheralExit ();
+ }
+ 
++// For a sound controller, which makes the clocks: they run, when it has been initialized, and the FIFO
++// is cleared with them. The channels take turns in the FIFO, so its first word after that has to be
++// from the left one.
++boolean CI2SSoundBaseDevice::ClearRXFIFO (void)
++{
++	PeripheralEntry ();
++
++	write32 (ARM_PCM_CS_A, read32 (ARM_PCM_CS_A) & ~CS_A_RXON);
++
++	// this also resets CS_A_RXERR
++	write32 (ARM_PCM_CS_A, read32 (ARM_PCM_CS_A) | CS_A_RXSEX | CS_A_RXCLR | CS_A_RXERR);
++	CTimer::Get ()->usDelay (50);
++
++	// the FIFO can be emptied without a clock too
++	boolean bEmpty;
++	for (unsigned i = 0; !(bEmpty = !(read32 (ARM_PCM_CS_A) & CS_A_RXD)) && i < FIFO_WORDS; i++)
++	{
++		read32 (ARM_PCM_FIFO_A);
++	}
++
++	PeripheralExit ();
++
++	return bEmpty;
++}
++
+ void CI2SSoundBaseDevice::StopI2S (void)
+ {
+ 	PeripheralEntry ();
+@@ -444,6 +514,7 @@ unsigned CI2SSoundBaseDevice::RXCompletedHandler (boolean bStatus, u32 *pBuffer,
+ 
+ #include <circle/sound/pcm512xsoundcontroller.h>
+ #include <circle/sound/wm8960soundcontroller.h>
++#include <circle/sound/tlv320aic3104soundcontroller.h>
+ 
+ boolean CI2SSoundBaseDevice::ControllerFactory (void)
+ {
+@@ -452,32 +523,65 @@ boolean CI2SSoundBaseDevice::ControllerFactory (void)
+ 		return TRUE;
+ 	}
+ 
+-	// PCM512x
+-	m_pController = new CPCM512xSoundController (m_pI2CMaster, m_ucI2CAddress);
+-	assert (m_pController);
++	boolean bOutSupported = m_DeviceMode != DeviceModeRXOnly;
++	boolean bInSupported = m_DeviceMode != DeviceModeTXOnly;
+ 
+-	if (m_pController->Probe ())
++	// The codecs have a fixed address, which is not used by the others. Do not write to them,
++	// what is meant for an other one.
++	boolean bIsWM8960 = m_ucI2CAddress == CWM8960SoundController::DefaultI2CAddress;
++	boolean bIsAIC3104 = m_ucI2CAddress == CTLV320AIC3104SoundController::DefaultI2CAddress;
++
++	// PCM512x
++	if (!bIsWM8960 && !bIsAIC3104)
+ 	{
+-		return TRUE;
+-	}
++		m_pController = new CPCM512xSoundController (m_pI2CMaster, m_ucI2CAddress);
++		assert (m_pController);
+ 
+-	delete m_pController;
+-	m_pController = nullptr;
++		if (m_pController->Probe ())
++		{
++			return TRUE;
++		}
+ 
+-	// WM8960
+-	m_pController = new CWM8960SoundController (m_pI2CMaster, m_ucI2CAddress,
+-						    m_nSampleRate,
+-						    m_DeviceMode != DeviceModeRXOnly,
+-						    m_DeviceMode != DeviceModeTXOnly);
+-	assert (m_pController);
++		delete m_pController;
++		m_pController = nullptr;
++	}
+ 
+-	if (m_pController->Probe ())
++	// WM8960
++	if (!bIsAIC3104)
+ 	{
+-		return TRUE;
++		m_pController = new CWM8960SoundController (m_pI2CMaster, m_ucI2CAddress,
++							    m_nSampleRate,
++							    bOutSupported, bInSupported,
++							    m_bSlave);
++		assert (m_pController);
++
++		if (m_pController->Probe ())
++		{
++			return TRUE;
++		}
++
++		delete m_pController;
++		m_pController = nullptr;
+ 	}
+ 
+-	delete m_pController;
+-	m_pController = nullptr;
++	// TLV320AIC3104
++	if (   bIsAIC3104
++	    || !m_ucI2CAddress)
++	{
++		m_pController = new CTLV320AIC3104SoundController (m_pI2CMaster, m_ucI2CAddress,
++								   m_nSampleRate,
++								   bOutSupported, bInSupported,
++								   m_bSlave);
++		assert (m_pController);
++
++		if (m_pController->Probe ())
++		{
++			return TRUE;
++		}
++
++		delete m_pController;
++		m_pController = nullptr;
++	}
+ 
+ 	return !m_ucI2CAddress;		// PCM5102A does not need a controller
+ }
+diff --git a/lib/sound/tlv320aic3104soundcontroller.cpp b/lib/sound/tlv320aic3104soundcontroller.cpp
+new file mode 100644
+--- /dev/null
++++ b/lib/sound/tlv320aic3104soundcontroller.cpp
+@@ -0,0 +1,310 @@
++//
++// tlv320aic3104soundcontroller.cpp
++//
++// Circle - A C++ bare metal environment for Raspberry Pi
++// Copyright (C) 2026  The authors of flow-os-pi
++//
++// This program is free software: you can redistribute it and/or modify
++// it under the terms of the GNU General Public License as published by
++// the Free Software Foundation, either version 3 of the License, or
++// (at your option) any later version.
++//
++// This program is distributed in the hope that it will be useful,
++// but WITHOUT ANY WARRANTY; without even the implied warranty of
++// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++// GNU General Public License for more details.
++//
++// You should have received a copy of the GNU General Public License
++// along with this program.  If not, see <http://www.gnu.org/licenses/>.
++//
++// All values are from the TLV320AIC3104 data sheet (SLAS510G), the page number is given.
++//
++#include <circle/sound/tlv320aic3104soundcontroller.h>
++#include <circle/sched/scheduler.h>
++#include <circle/timer.h>
++#include <circle/macros.h>
++#include <assert.h>
++
++#define VOLUME_MUTE		0x80		// in the PGA registers 15 and 16
++#define VOLUME_DB(db)		((u8) ((db) * 2))	// 0.5 dB per step
++#define VOLUME_MAX_DB		59
++
++CTLV320AIC3104SoundController::CTLV320AIC3104SoundController (CI2CMaster *pI2CMaster,
++							      u8 uchI2CAddress,
++							      unsigned nSampleRate,
++							      boolean bOutSupported,
++							      boolean bInSupported,
++							      boolean bMaster)
++:	m_pI2CMaster (pI2CMaster),
++	m_uchI2CAddress (uchI2CAddress ? uchI2CAddress : DefaultI2CAddress),
++	m_nSampleRate (nSampleRate),
++	m_bOutSupported (bOutSupported),
++	m_bInSupported (bInSupported),
++	m_bMaster (bMaster),
++	m_bPowered (FALSE),
++	m_uchInVolume {VOLUME_DB (0), VOLUME_DB (0)}
++{
++}
++
++CTLV320AIC3104SoundController::~CTLV320AIC3104SoundController (void)
++{
++	if (m_bPowered)
++	{
++		// The software reset switches the ADCs and the microphone supply off, stops the clocks
++		// and sets the I2S pins to high impedance (p. 22, 48)
++		WriteReg (0, 0);
++		WriteReg (1, 0x80);
++	}
++}
++
++boolean CTLV320AIC3104SoundController::IsPresent (void)
++{
++	// The codec has two pages of registers. Register 0 selects one, and can be read on both (p. 48).
++	// Page 1 is selected only, if the system has been restarted, while the filter was being set.
++	u8 uchPage;
++	if (!ReadReg (0, &uchPage))
++	{
++		return FALSE;
++	}
++
++	// These have these values after a reset, and this driver does not change them. An other
++	// operating system could have changed some, if there was a restart without a power cycle.
++	switch (uchPage)
++	{
++	case 0: {
++		static const TRegister Page0[] =
++		{
++			{17,  0xFF, 0xFF},	// MIC2 not connected to left ADC (p. 55)
++			{18,  0xFF, 0xFF},	// MIC2 not connected to right ADC (p. 55)
++			{21,  0x78, 0xFF},	// LINE1R not connected to left ADC (p. 56)
++			{24,  0x78, 0xFF},	// LINE1L not connected to right ADC (p. 57)
++			{102, 0x02, 0xFF},	// clock sources (p. 75)
++			{107, 0x30, 0x32}	// has two bits, which are always 1 (p. 77)
++		};
++		return CompareRegs (Page0, sizeof Page0 / sizeof Page0[0]) >= 4;
++	}
++
++	case 1: {
++		static const TRegister Page1[] =	// de-emphasis filter, which nobody changes (p. 81)
++		{
++			{21, 0x39, 0xFF}, {22, 0x55, 0xFF},
++			{23, 0xF3, 0xFF}, {24, 0x2D, 0xFF},
++			{25, 0x53, 0xFF}, {26, 0x7E, 0xFF}
++		};
++		return CompareRegs (Page1, sizeof Page1 / sizeof Page1[0]) >= 4;
++	}
++
++	default:
++		return FALSE;
++	}
++}
++
++boolean CTLV320AIC3104SoundController::Probe (void)
++{
++	if (   m_bOutSupported			// TODO
++	    || !m_bInSupported
++	    || !m_bMaster
++	    || m_nSampleRate != 48000)
++	{
++		return FALSE;
++	}
++
++	if (!IsPresent ())
++	{
++		return FALSE;
++	}
++
++	// Reset, the codec may still be running from before a restart (p. 48)
++	if (   !WriteReg (0, 0)			// page 0
++	    || !WriteReg (1, 0x80))
++	{
++		return FALSE;
++	}
++
++	m_bPowered = TRUE;			// at least partly from now on
++
++	Wait (2);
++
++	// Is it really this codec? Some of the other values, it must have now.
++	static const TRegister ResetValues[] =
++	{
++		{0,  0x00, 0xFF}, {3,  0x10, 0xFF},	// (p. 48, 49)
++		{15, 0x80, 0xFF}, {16, 0x80, 0xFF},	// PGAs muted (p. 54)
++		{19, 0x78, 0xFF}, {22, 0x78, 0xFF},	// LINE1 not connected, ADCs off (p. 56, 57)
++		{43, 0x80, 0xFF}, {44, 0x80, 0xFF}	// DACs muted (p. 64)
++	};
++	if (CompareRegs (ResetValues, sizeof ResetValues / sizeof ResetValues[0]) < 7)
++	{
++		return FALSE;
++	}
++
++	// Clocks: 24.576 MHz / (128 * Q) = 48000 Hz (p. 27). The PLL is not needed.
++	if (   !WriteReg (3, 0x20)		// PLL off, Q = 4 (p. 49)
++	    || !WriteReg (102, 0x02)		// CLKDIV_IN = MCLK (p. 75)
++	    || !WriteReg (101, 0x01))		// CODEC_CLKIN = CLKDIV_OUT (p. 75)
++	{
++		return FALSE;
++	}
++
++	// Interface. Both clocks are outputs. The bit clock is an even division of MCLK with a word
++	// length of 16 or 32 bits only (p. 22). The clocks do not run, before an ADC is on.
++	if (   !WriteReg (8, 0xC0)		// BCLK and WCLK are outputs (p. 50)
++	    || !WriteReg (9, 0x30))		// I2S, 32 bit, 64 bit clocks per sample (p. 50)
++	{
++		return FALSE;
++	}
++
++	// The microphones have a DC offset. The lowest corner frequency, which can be selected for the
++	// high-pass filter, is 216 Hz at this rate (p. 52), which is too much for a voice. So use own
++	// coefficients for 20 Hz: H(z) = (N0 + N1 / z) / (32768 - D1 / z) with D1 = 32768 * exp (-2 * pi
++	// * 20 / 48000), N0 = (32768 + D1) / 2, N1 = -N0 (p. 29).
++	static const u8 HighPass[] = {0x7F, 0xD5, 0x80, 0x2B, 0x7F, 0xAA};	// N0, N1, D1
++
++	if (!WriteReg (0, 1))			// page 1
++	{
++		return FALSE;
++	}
++
++	for (unsigned i = 0; i < sizeof HighPass; i++)
++	{
++		if (   !WriteReg (65 + i, HighPass[i])		// left (p. 85, 86)
++		    || !WriteReg (71 + i, HighPass[i]))		// right (p. 86, 87)
++		{
++			return FALSE;
++		}
++	}
++
++	if (   !WriteReg (0, 0)			// page 0
++	    || !WriteReg (107, 0xF0)		// own coefficients, two bits must be 1 (p. 77)
++	    || !WriteReg (12, 0x50))		// high-pass filter on (p. 52)
++	{
++		return FALSE;
++	}
++
++	// Microphones and ADCs, here the clocks start. All outputs stay off.
++	if (   !WriteReg (25, 0x80)		// MICBIAS = 2.5V (p. 58)
++	    || !WriteReg (15, m_uchInVolume[0])	// (p. 54)
++	    || !WriteReg (16, m_uchInVolume[1])
++	    || !WriteReg (19, 0x04)		// LINE1LP single-ended to left ADC, 0 dB, ADC on (p. 56)
++	    || !WriteReg (22, 0x04))		// LINE1RP the same to right ADC (p. 57)
++	{
++		return FALSE;
++	}
++
++	// The I2S device must not see the first clocks. One incomplete frame would swap left and right.
++	Wait (10);
++
++	return TRUE;
++}
++
++boolean CTLV320AIC3104SoundController::EnableJack (TJack Jack)
++{
++	return    Jack == JackDefaultIn
++	       || Jack == JackMicrophone;
++}
++
++const CSoundController::TControlInfo CTLV320AIC3104SoundController::GetControlInfo (TControl Control,
++										   TJack Jack,
++										   TChannel Channel) const
++{
++	if (   IsInputJack (Jack)
++	    && Channel <= ChannelRight)
++	{
++		switch (Control)
++		{
++		case ControlMute:
++			return { TRUE, 0, 1 };
++
++		case ControlVolume:
++			return { TRUE, 0, VOLUME_MAX_DB };
++
++		default:
++			break;
++		}
++	}
++
++	return { FALSE, 0, 0 };
++}
++
++boolean CTLV320AIC3104SoundController::SetControl (TControl Control, TJack Jack, TChannel Channel,
++						   int nValue)
++{
++	TControlInfo Info = GetControlInfo (Control, Jack, Channel);
++	if (   !Info.Supported
++	    || nValue < Info.RangeMin
++	    || nValue > Info.RangeMax)
++	{
++		return FALSE;
++	}
++
++	for (unsigned i = 0; i < 2; i++)
++	{
++		if (   Channel != ChannelAll
++		    && Channel != (i == 0 ? ChannelLeft : ChannelRight))
++		{
++			continue;
++		}
++
++		if (Control == ControlMute)
++		{
++			m_uchInVolume[i] &= ~VOLUME_MUTE;
++			m_uchInVolume[i] |= nValue ? VOLUME_MUTE : 0;
++		}
++		else
++		{
++			m_uchInVolume[i] &= VOLUME_MUTE;
++			m_uchInVolume[i] |= VOLUME_DB (nValue);
++		}
++
++		// the codec goes there in small steps (p. 29)
++		if (!WriteReg (15 + i, m_uchInVolume[i]))
++		{
++			return FALSE;
++		}
++	}
++
++	return TRUE;
++}
++
++unsigned CTLV320AIC3104SoundController::CompareRegs (const TRegister *pRegs, unsigned nRegs)
++{
++	unsigned nResult = 0;
++
++	assert (pRegs != 0);
++	for (unsigned i = 0; i < nRegs; i++)
++	{
++		u8 uchValue;
++		if (   ReadReg (pRegs[i].uchReg, &uchValue)
++		    && (uchValue & pRegs[i].uchMask) == pRegs[i].uchValue)
++		{
++			nResult++;
++		}
++	}
++
++	return nResult;
++}
++
++boolean CTLV320AIC3104SoundController::ReadReg (u8 uchReg, u8 *pValue)
++{
++	assert (m_pI2CMaster != 0);
++	assert (pValue != 0);
++	return m_pI2CMaster->WriteReadRepeatedStart (m_uchI2CAddress, &uchReg, sizeof uchReg,
++						     pValue, sizeof *pValue) == sizeof *pValue;
++}
++
++boolean CTLV320AIC3104SoundController::WriteReg (u8 uchReg, u8 uchValue)
++{
++	const u8 Cmd[] = {uchReg, uchValue};
++
++	assert (m_pI2CMaster != 0);
++	return m_pI2CMaster->Write (m_uchI2CAddress, Cmd, sizeof Cmd) == sizeof Cmd;
++}
++
++void CTLV320AIC3104SoundController::Wait (unsigned nMilliSeconds)
++{
++#ifdef NO_BUSY_WAIT
++	CScheduler::Get ()->MsSleep (nMilliSeconds);
++#else
++	CTimer::Get ()->MsDelay (nMilliSeconds);
++#endif
++}
+diff --git a/lib/sound/wm8960soundcontroller.cpp b/lib/sound/wm8960soundcontroller.cpp
+--- a/lib/sound/wm8960soundcontroller.cpp
++++ b/lib/sound/wm8960soundcontroller.cpp
+@@ -18,24 +18,51 @@
+ // along with this program.  If not, see <http://www.gnu.org/licenses/>.
+ //
+ #include <circle/sound/wm8960soundcontroller.h>
++#include <circle/sched/scheduler.h>
+ #include <circle/koptions.h>
++#include <circle/timer.h>
+ #include <assert.h>
+ 
+ CWM8960SoundController::CWM8960SoundController (CI2CMaster *pI2CMaster, u8 uchI2CAddress,
+ 						unsigned nSampleRate,
+-						boolean bOutSupported, boolean bInSupported)
++						boolean bOutSupported, boolean bInSupported,
++						boolean bMaster)
+ :	m_pI2CMaster (pI2CMaster),
+-	m_uchI2CAddress (uchI2CAddress ? uchI2CAddress : 0x1A),
++	m_uchI2CAddress (uchI2CAddress ? uchI2CAddress : DefaultI2CAddress),
+ 	m_nSampleRate (nSampleRate),
+ 	m_bOutSupported (bOutSupported),
+ 	m_bInSupported (bInSupported),
++	m_bMaster (bMaster),
++	m_bPowered (FALSE),
+ 	m_uchInVolume {0x17, 0x17}		// 0 dB
+ {
+ 	assert (m_bOutSupported || m_bInSupported);
+ }
+ 
++CWM8960SoundController::~CWM8960SoundController (void)
++{
++	if (m_bPowered)
++	{
++		PowerDown ();
++	}
++}
++
++boolean CWM8960SoundController::IsPresent (void)
++{
++	// The codec acknowledges its address for writing, but not for reading
++	assert (m_pI2CMaster != 0);
++	u8 uchDummy;
++	return    m_pI2CMaster->Write (m_uchI2CAddress, 0, 0) >= 0
++	       && m_pI2CMaster->Read (m_uchI2CAddress, &uchDummy, 1) < 0;
++}
++
+ boolean CWM8960SoundController::Probe (void)
+ {
++	if (m_bMaster)
++	{
++		return ProbeMaster ();
++	}
++
+ 	// Originally based on https://github.com/RASPIAUDIO/ULTRA/blob/main/ultra.c
+ 	// Licensed under GPLv3
+ 
+@@ -123,6 +150,113 @@ boolean CWM8960SoundController::Probe (void)
+ 	return TRUE;
+ }
+ 
++// In this mode the I2S device of the Raspberry Pi is the slave of the clocks, which the codec derives
++// from its own crystal. The ADCs cannot follow an other clock, and samples would be lost or doubled
++// now and then. All values are from the WM8960 data sheet (Rev 4.2), the page number is given.
++boolean CWM8960SoundController::ProbeMaster (void)
++{
++	if (   m_bOutSupported			// TODO
++	    || !m_bInSupported)
++	{
++		return FALSE;
++	}
++
++	// SYSCLK is 256 times the sample rate. The PLL runs at 8 * SYSCLK, from 24 MHz / 2 (p. 60).
++	u8 uchPLLN;
++	u32 nPLLK;
++	switch (m_nSampleRate)
++	{
++	case 44100:	uchPLLN = 7; nPLLK = 0x86C226;	break;
++	case 48000:	uchPLLN = 8; nPLLK = 0x3126E9;	break;
++
++	default:
++		return FALSE;
++	}
++
++	// Reset, the codec may still be running from before a restart (p. 72)
++	if (!WriteReg (15, 0x000))
++	{
++		return FALSE;
++	}
++
++	m_bPowered = TRUE;		// at least partly from now on
++
++	// The reference voltages first, which are necessary for all other functions (p. 64). All outputs
++	// stay disabled. To have no pop from them, they follow the reference through 20k only (p. 41),
++	// and it rises softly (p. 77). It has a capacitor of 10 uF. This would take 1 second with the
++	// normal divider of 2 x 50k, so take the 2 x 5k for the start (p. 64).
++	if (   !WriteReg (27, 0x040)	// VROI = 20k, ADC at 44.1 or 48 kHz (p. 41, 76)
++	    || !WriteReg (28, 0x09C)	// POBCTRL, BUFDCOPEN, BUFIOEN, SOFT_ST (p. 76, 77)
++	    || !WriteReg (25, 0x180))	// VMIDSEL = 2 x 5k
++	{
++		return FALSE;
++	}
++
++	Wait (100);
++
++	if (   !WriteReg (25, 0x1C0)	// + VREF
++	    || !WriteReg (28, 0x008))	// BUFIOEN only: bias for the inputs and outputs (p. 77)
++	{
++		return FALSE;
++	}
++
++	// Set the PLL, while it is off, then let it lock. Meanwhile VMID settles.
++	if (   !WriteReg (52, 0x030 | uchPLLN)	// SDM = fractional, PLLPRESCALE = 2, PLLN (p. 60, 81)
++	    || !WriteReg (53, (nPLLK >> 16) & 0xFF)
++	    || !WriteReg (54, (nPLLK >> 8) & 0xFF)
++	    || !WriteReg (55, nPLLK & 0xFF)
++	    || !WriteReg (26, 0x001))	// PLL_EN, all outputs and DACs off (p. 65)
++	{
++		return FALSE;
++	}
++
++	Wait (100);
++
++	// Clocks and interface
++	if (   !WriteReg (4, 0x005)	// ADC at SYSCLK / 256, SYSCLK = PLL / 2 (p. 57)
++	    || !WriteReg (8, 0x1C4)	// BCLK = SYSCLK / 4, this is 64 * sample rate (p. 58)
++	    || !WriteReg (7, 0x04A)	// master, 24 bit, I2S (p. 52)
++	    || !WriteReg (9, 0x040)	// ADCLRC is an input, which may be connected to DACLRC (p. 48)
++	    || !WriteReg (24, 0x004))	// DACLRC runs, when only the ADC is on (p. 54)
++	{
++		return FALSE;
++	}
++
++	// Inputs: the microphones are at LINPUT1 and RINPUT1
++	if (   !WriteReg (32, 0x138)	// LINPUT1 to PGA, boost +29 dB, PGA to boost mixer (p. 21, 23)
++	    || !WriteReg (33, 0x138)	// RINPUT1 the same
++	    || !WriteReg (0, 0x100 | m_uchInVolume[0])	// (p. 22)
++	    || !WriteReg (1, 0x100 | m_uchInVolume[1])
++	    || !WriteReg (47, 0x030)	// input PGAs (p. 65)
++	    || !WriteReg (25, 0x0FC))	// VMIDSEL = 2 x 50k, VREF, inputs, ADCs. The clocks start here.
++	{
++		return FALSE;
++	}
++
++	// The I2S device must not see the first clocks. One incomplete frame would swap left and right.
++	Wait (10);
++
++	return TRUE;
++}
++
++// The outputs are disabled. This is about not to disturb them, when somebody has connected a speaker.
++void CWM8960SoundController::PowerDown (void)
++{
++	m_bPowered = FALSE;
++
++	if (!WriteReg (25, 0x0F0))	// ADCs off, the clocks stop
++	{
++		return;			// it does not respond any more
++	}
++
++	Wait (1);			// (p. 66)
++
++	WriteReg (47, 0x000);		// input PGAs off
++	WriteReg (26, 0x000);		// PLL off
++	WriteReg (28, 0x09C);		// anti-pop
++	WriteReg (25, 0x000);		// inputs and references off
++}
++
+ boolean CWM8960SoundController::EnableJack (TJack Jack)
+ {
+ 	switch (Jack)
+@@ -237,7 +371,7 @@ boolean CWM8960SoundController::SetControl (TControl Control, TJack Jack, TChann
+ 				return FALSE;
+ 			}
+ 
+-			u8 uchValue = (nValue + 17) * 100 / 75;
++			u8 uchValue = GetInputGain (nValue);
+ 
+ 			if (   Channel == ChannelLeft
+ 			    || Channel == ChannelAll)
+@@ -337,3 +471,20 @@ boolean CWM8960SoundController::WriteReg (u8 nReg, u16 nValue)
+ 	assert (m_uchI2CAddress);
+ 	return m_pI2CMaster->Write (m_uchI2CAddress, Cmd, sizeof Cmd) == sizeof Cmd;
+ }
++
++// -17.25 dB is 0, 0.75 dB per step (data sheet p. 22)
++u8 CWM8960SoundController::GetInputGain (int ndB)
++{
++	assert (-17 <= ndB && ndB <= 30);
++
++	return (u8) ((ndB * 4 + 70) / 3);
++}
++
++void CWM8960SoundController::Wait (unsigned nMilliSeconds)
++{
++#ifdef NO_BUSY_WAIT
++	CScheduler::Get ()->MsSleep (nMilliSeconds);
++#else
++	CTimer::Get ()->MsDelay (nMilliSeconds);
++#endif
++}
+diff --git a/lib/usb/Makefile b/lib/usb/Makefile
+--- a/lib/usb/Makefile
++++ b/lib/usb/Makefile
+@@ -40,7 +40,11 @@ OBJS	+= dwhcidevice.o dwhciframeschednper.o dwhciframeschednsplit.o dwhciframesc
+ else
+ OBJS	+= xhcicommandmanager.o xhcidevice.o xhciendpoint.o xhcieventmanager.o xhcimmiospace.o \
+ 	   xhciring.o xhciroothub.o xhcirootport.o xhcisharedmemallocator.o xhcislotmanager.o \
+-	   xhciusbdevice.o usbaudiocontrol.o usbaudiostreaming.o usbaudiofunctopology.o
++	   xhciusbdevice.o
++endif
++
++ifneq ($(filter 3 4 5,$(RASPPI)),)
++OBJS	+= usbaudiocontrol.o usbaudiostreaming.o usbaudiofunctopology.o
+ endif
+ 
+ ifeq ($(strip $(RASPPI)),5)
+diff --git a/lib/usb/usbaudiostreaming.cpp b/lib/usb/usbaudiostreaming.cpp
+--- a/lib/usb/usbaudiostreaming.cpp
++++ b/lib/usb/usbaudiostreaming.cpp
+@@ -289,9 +289,10 @@ boolean CUSBAudioStreamingDevice::Configure (void)
+ 	m_bIsOutput = (pEndpointDesc->bEndpointAddress & 0x80) == 0x00;
+ 
+ #if RASPPI <= 3
+-	if (!m_bIsOutput)
++	if (   !m_bIsOutput
++	    && GetDevice ()->IsSplit ())
+ 	{
+-		LOGWARN ("USB audio input is not supported");
++		LOGWARN ("USB audio input is not supported behind a high-speed hub (see usbspeed=full)");
+ 
+ 		return FALSE;
+ 	}
+diff --git a/lib/usb/usbdevicefactory.cpp b/lib/usb/usbdevicefactory.cpp
+--- a/lib/usb/usbdevicefactory.cpp
++++ b/lib/usb/usbdevicefactory.cpp
+@@ -233,7 +233,7 @@ CUSBFunction *CUSBDeviceFactory::GetDevice (CUSBFunction *pParent, CString *pNam
+ 	}
+ #endif
+ #ifndef EXCLUDE_USB_AUDIO
+-#if RASPPI >= 4
++#if RASPPI >= 3
+ 	else if (   pName->Compare ("int1-1-0") == 0
+ 		 || pName->Compare ("int1-1-20") == 0)
+ 	{

@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+# In the tool box: the tests of code that has loops of its own for the Arm, on an emulated Cortex-A72 without any system, compiled as the
+# kernel is. The other tests say nothing about these loops: the computer runs plain C there. Once every product was right here and wrong on the Pi.
+#   run.sh FOLDER
+set -uo pipefail
+here=$(dirname "$(readlink -f "$0")")
+mkdir -p "$1"; cd "$1" || exit 1
+gcc=${ARM_GCC:-/opt/arm/bin/aarch64-none-elf-gcc} failed=0
+try() {         # NAME FILE.c...
+  local name=$1; shift
+  # -DAARCH to -fdata-sections: Circle's Rules.mk. With -ffreestanding the compiler does not know what fmaxf is, for example
+  "$gcc" -std=gnu11 -O2 -g -mcpu=cortex-a72 -mlittle-endian -DAARCH=64 -fsigned-char -ffreestanding -ffunction-sections -fdata-sections -Wall -Wextra -Werror \
+    --specs=rdimon.specs -nostartfiles -T "$here/virt.ld" -Wl,--no-warn-rwx-segments -o "$name.elf" "$here/boot.S" "$@" \
+    "$("$gcc" -print-file-name=rdimon-crt0.o)" -lm || { echo "FAILED  $name: does not compile"; failed=1; return; }
+  timeout "${ARM_SECONDS:-900}" qemu-system-aarch64 -M virt,gic-version=2 -cpu cortex-a72 -m 512M -display none -monitor none -serial none -no-reboot \
+    -semihosting-config enable=on,target=native,arg="$name" -kernel "$name.elf"
+  local code=$?
+  [ $code = 0 ] || { echo "FAILED  $name: code $code"; failed=1; }
+}
+try ears "$here/../ears.c" "$here"/../../src/core/ears*.c
+try ears-end "$here/ears-end.c" "$here"/../../src/core/ears*.c
+try ears-words "$here/../ears-words.c" "$here"/../../src/core/ears*.c
+[ $failed = 0 ] && echo "all passed on the emulated Cortex-A72"
+exit $failed

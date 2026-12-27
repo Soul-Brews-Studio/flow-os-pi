@@ -1,0 +1,50 @@
+// The shell, for its three places: at the serial port and on the screen (shell.cpp), and from another computer (remote.cpp).
+#pragma once
+#include "pi.h"
+#include <circle/sched/task.h>
+
+class Shell : public CTask
+{
+public:
+    Shell(const char *name) : CTask(0x8000) { SetName(name); }
+    void Run(void) override;
+    void print(const char *fmt, ...) __attribute__((format(printf, 2, 3)));
+    virtual bool gone(void) { return false; }                  // nobody is there any more who would read an answer: a long command can stop
+    virtual bool leave(void) { return false; }                 // "exit". false: behind this shell there is nothing to go back to
+    virtual void goodbye(void) { }                             // the Pi starts again in a moment
+
+protected:
+    virtual void write(int kind, const char *s, size_t n) = 0; // kind 0: the log, 1: an answer
+    virtual int read(char *to, int max) = 0;                   // what was typed, without waiting
+    virtual enum edit edit(char c) = 0;                        // one of these keys
+    virtual void hide(void) { }                                // the line that is being typed, because something else gets written there
+    virtual void show(void) { }                                // and again, after that
+    int run(void);                                             // the line. Returns 0, or 127 if there is no such command
+    char line[sizeof typed.line];                              // the one that is complete now
+    unsigned told = 0;                                         // lines of the log
+    bool quiet = false;                                        // a program is at the other end: it wants the answers and nothing else
+    bool over = false;
+    int status = 0;                                            // of the last command
+
+private:
+    bool tell_log(void);
+    char out[4200];
+};
+
+// Somebody's terminal is at the other end, and everything goes there as a stream of bytes
+class Terminal : public Shell
+{
+public:
+    Terminal(const char *name) : Shell(name) { }
+
+protected:
+    virtual void send(const char *s, size_t n) = 0;            // comes back when all of it is on its way
+    void write(int kind, const char *s, size_t n) override;
+    enum edit edit(char c) override;
+    void hide(void) override;
+    void show(void) override;
+    struct editor keys = { };
+
+private:
+    char whole[220];
+};

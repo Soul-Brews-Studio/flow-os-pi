@@ -1,0 +1,29 @@
+# Builds everything from the sources, as on any other computer, tests the parts, and starts both boards in the emulator.
+# The card stays here: LICENCES.md says why nobody passes it on
+name: build
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: The tool box, with a compiler and QEMU
+        run: ./build tools
+      - name: Circle, both systems, and the card
+        run: ./build
+      - name: The parts, under sanitizers, and five seconds of random input for each
+        run: ./build test 5
+      - name: An emulated Raspberry Pi 4 starts
+        run: ./run up && ./run sh state && ./run rm
+      - name: An emulated Raspberry Pi 3 A+ starts
+        run: ./run up --board 3a+ && ./run sh state && ./run rm

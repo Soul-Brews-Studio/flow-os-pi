@@ -1,0 +1,93 @@
+// Everything that there is to know about the running system, in one line of JSON: for the shell, the web page, and the tests.
+#include "pi.h"
+#include <circle/machineinfo.h>
+#include <circle/memory.h>
+#include <string.h>
+
+struct json { char *to; size_t size, n; };
+
+static void add(struct json *j, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
+static void add(struct json *j, const char *fmt, ...)
+{
+    va_list a;
+    va_start(a, fmt);
+    j->n += text_list(j->to + j->n, j->size - j->n, fmt, a);
+    va_end(a);
+}
+
+// Names come from strangers: from USB devices, and from whoever wrote the card
+static void quoted(struct json *j, const char *s)
+{
+    add(j, "\"");
+    while (*s) {
+        unsigned char c = (unsigned char)*s;
+        int more = c < 0xc2 ? 0 : c < 0xe0 ? 1 : c < 0xf0 ? 2 : c < 0xf5 ? 3 : 0, n = 1;
+        while (n <= more && ((unsigned char)s[n] & 0xc0) == 0x80) n++;
+        if (c < ' ' || c == '"' || c == '\\' || c == 127) add(j, "\\u%04x", c);
+        else if (c > 127 && (!more || n <= more)) add(j, "?");                         // not UTF-8
+        else add(j, "%.*s", more + 1, s), n = more + 1;
+        s += c > 127 && (!more || n <= more) ? 1 : n;
+    }
+    add(j, "\"");
+}
+
+static const char *yes(bool b) { return b ? "true" : "false"; }
+
+static void add_link(struct json *j, const struct link *l)
+{
+    add(j, "\"there\":%s,\"up\":%s,\"address\":\"%s\",\"mac\":\"%s\"", yes(l->there), yes(l->up), l->address, l->mac);
+}
+
+int state(char *to, size_t size)
+{
+    struct json j = { to, size, 0 };
+    struct drawn p = picture();
+    struct mic m = mic();
+    struct hat h = hat();
+    struct link cable = net_cable();
+    struct air air = wifi_air();
+    char devices[8][100];
+    unsigned mb, free_mb;
+    uint32_t ms = now();
+    card_size(&mb, &free_mb);
+    add(&j, "{\"system\":\"" SYSTEM "\",\"version\":\"" VERSION "\",\"board\":\"%s\",\"up\":%u.%u,\"temperature\":%d,\"memory_mb\":{\"all\":%u,\"free\":%u}", CMachineInfo::Get()->GetMachineName(), ms / 1000, ms / 100 % 10,
+        temperature(), (unsigned)(CMemorySystem::Get()->GetMemSize() >> 20), (unsigned)(CMemorySystem::Get()->GetHeapFreeSpace(HEAP_ANY) >> 20));
+    add(&j, ",\"card\":{\"works\":%s,\"mb\":%u,\"free\":%u}", yes(card_works()), mb, free_mb);
+    add(&j, ",\"screen\":{\"width\":%d,\"height\":%d,\"pages\":%d,\"fps\":%.1f,\"ms\":%.1f,\"cell\":%d,\"frames\":%u}", screen.w, screen.h,
+        screen.pages, p.fps, p.ms, p.cell, p.frames);
+    add(&j, ",\"look\":{\"voice\":%s,\"outward\":%s,\"text\":%s,\"console\":%s,\"power\":%s}", yes(look.voice), yes(look.outward),
+        yes(look.words), yes(look.console), yes(look.power));
+    add(&j, ",\"sound\":{\"level\":%.3f,\"peak\":%.3f,\"bass\":%.3f,\"voice\":%.3f,\"peak_hz\":%.1f,\"speaking\":%s}", p.sound.level,
+        p.sound.peak, p.sound.bass, p.sound.voice, p.sound.peak_hz, yes(p.sound.speaking));
+    add(&j, ",\"mic\":{\"there\":%s,\"hat\":%s,\"rate\":%u,\"channels\":%u,\"frames\":%lu,\"gain\":%d,\"name\":", yes(m.there), yes(m.hat), m.rate,
+        m.channels, (unsigned long)m.frames, mic_gain());
+    quoted(&j, m.name);
+    add(&j, "},\"hat\":{\"there\":%s,\"button\":%s,\"name\":", yes(h.there), yes(h.button));
+    quoted(&j, h.name);
+    add(&j, "},\"pointer\":{\"x\":%d,\"y\":%d,\"buttons\":%d,\"wheel\":%d,\"moves\":%u}", pointer.x, pointer.y, pointer.buttons, pointer.wheel,
+        pointer.moves);
+    add(&j, ",\"ethernet\":{");
+    add_link(&j, &cable);
+    add(&j, "},\"wifi\":{\"wanted\":%s,\"state\":\"%s\",\"mhz\":%d,\"dbm\":%d,\"refused\":%d,", yes(air.wanted), air.state, air.mhz, air.dbm,
+        air.refused);
+    add_link(&j, &air.link);
+    add(&j, ",\"name\":");
+    quoted(&j, settings.wifi_name);
+    add(&j, "},\"ssh\":{\"on\":%s,\"inside\":%d", yes(settings.ssh_keys), remote_inside(NULL, 0));
+    struct speech sp = speech();                               // numbers only: whatever was said is nobody's business
+    add(&j, "},\"speech\":{\"on\":%s,\"phrases\":%u,\"by\":[", yes(sp.on), sp.phrases);
+    for (int i = 0; i < sp.writers; i++) {
+        add(&j, i ? ",{\"name\":" : "{\"name\":");
+        quoted(&j, sp.by[i].name);
+        add(&j, ",\"busy\":%s,\"written\":%u,\"failed\":%u,\"lost\":%u,\"ms\":%d}", yes(sp.by[i].busy), sp.by[i].written, sp.by[i].failed,
+            sp.by[i].lost, sp.by[i].ms);
+    }
+    add(&j, "]},\"usb\":[");
+    int n = usb_list(devices, 8);
+    for (int i = 0; i < n; i++) {
+        if (i) add(&j, ",");
+        quoted(&j, devices[i]);
+    }
+    add(&j, "]}");
+    return (int)j.n;
+}
