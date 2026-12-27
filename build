@@ -85,6 +85,7 @@ kernel() {
     circle "$board"
     mkdir -p "$work/kernel/$board" "$work/out"
     in_tools bash -c 'cd "/work/kernel/$1" && make -s -j8 -f /lab/src/pi/Makefile LAB=/lab CIRCLEHOME="$CIRCLE" MADE_WITH="$CIRCLE $2" | grep -v "^  [A-Z]" || [ "${PIPESTATUS[0]}" = 0 ]' - "$board" "$tools_tag"
+    [ "$board" != 3 ] || in_tools /lab/tools/a53.py /work/kernel/3/kernel8.elf
     for new in "$work/kernel/$board"/kernel8*.img; do
       cmp -s "$new" "$work/out/${new##*/}" || cp "$new" "$work/out/"
     done
