@@ -3,21 +3,23 @@
 
   ./prove                            all parts on the one, then on the other: first "start" with one Pi alone, then the others, three Pis side by
                                      side (PROVE_SIDE=2: two)
-  ./prove [--board 4|3a+] PART ...   only these: start sound record usb mics hat speech cable ssh keys card crash steady.
-                                     A 3 A+ has only Wi-Fi, whose chip is not emulated: there without speech, cable and ssh
+  ./prove [--board 4|3a+] PART ...   only these: start sound record usb mics hat speech cable ssh keys card crash steady help turns bench update.
+                                     A 3 A+ has only Wi-Fi, whose chip is not emulated: there without speech, cable, ssh and update
 
 PROVE_NAME=flow-os-other: the containers get names that begin with this and not with flow-os-prove.
 
 The USB part plugs things in and out many times. On a busy computer it can meet one of the "Known limits" in README.md: then run it again.
 
+update is test/update-pi.py, which can also be started alone; what else it says is in update.txt, beside results.txt.
+
 It ends with 0 only if every line of both results.txt says ok. Takes about 10 minutes for each board, and a few hundred MB of memory.
 """
-import concurrent.futures, importlib.machinery, importlib.util, json, math, os, pathlib, random, re, shutil, socket, struct, subprocess, sys, threading, time
+import concurrent.futures, importlib.machinery, importlib.util, json, math, os, pathlib, random, re, shutil, socket, statistics, struct, subprocess, sys, threading, time
 import traceback, wave
 
 LAB = pathlib.Path(__file__).resolve().parent
-PARTS = "start sound record usb mics hat speech cable ssh keys card crash steady".split()
-NEED_A_CABLE = "speech cable ssh".split()
+PARTS = "start sound record usb mics hat speech cable ssh keys card crash steady help turns bench update".split()
+NEED_A_CABLE = "speech cable ssh update".split()
 PI, ROOM = "10.0.2.15", "10.0.2.2"                             # the Pi at its end of the cable, and we at ours
 failed = 0
 
@@ -792,7 +794,8 @@ def card():
     (pi.RUN / "options").write_text(json.dumps(["-global", "bcm2835-property.refresh=30"]))
     pi.power_on()
     ready()
-    time.sleep(4)
+    # On a busy computer the start makes some pictures late. Then each stays for longer, and the Pi tries a faster pace again half a minute later
+    within(50, lambda: fast_enough(pi.state()["screen"]["fps"], 24)[0])
     fps, said = pi.state()["screen"]["fps"], re.search(r"monitor with (\d+) Hz", pi.serial())
     good, why = fast_enough(fps, 24)
     check(said and 28 <= int(said[1]) <= 32 and good and fps < 30.5, f"a \"{said and said[0]}\" gets {fps} pictures a second, not more{why}")
@@ -866,6 +869,118 @@ def steady():                                                  # it measures spe
     log = [l for l in pi.serial().splitlines() if not l.startswith('{"system"')]              # without the answers to "state"
     bad = [l for l in log if re.search(r"error|fail|cannot|invalid|warn|timeout|timed out", l, re.I)]
     check(not bad, f"no complaints in the log {bad[:3] or ''}")
+
+
+def spoken():                                                  # test/moon.wav, until the Pi has written it down by itself: so many pieces of that work did each core
+    before = pi.state()["times"]["phrase"]["n"]
+    pi.say(LAB / "test/moon.wav")
+    s = pi.wait_for(lambda: (s := pi.state())["times"]["phrase"]["n"] > before and not any(w["busy"] for w in s["speech"]["by"]) and s, 120, "text")
+    return s["times"]["phrase"]["pieces"], s
+
+
+def with_model():                                              # the parts that need it end here without one
+    if "ears.bin" in model():
+        return True
+    print(f"--     {part:8} not tried: there is no model, .work/ears.bin; tools/ears/README.md says how to make one", flush=True)
+
+
+def help():                                                    # core 3 writes a phrase down, and cores 1 and 2 help it between two pictures
+    pi.new()
+    if not with_model():
+        return
+    pi.settings("fps = 15", "screen = 640x400")                # there is time between two pictures even if the emulator draws slowly
+    pi.power_on()
+    ready()
+    settled()
+    # Once that time moved a little with each picture, to where nobody could use it. So this is not about the first sentence but about a later one
+    pi.wait_for(lambda: pi.state()["up"] > 75, 90, "end of the first minute")
+    for which in ("a sentence", "the next one"):
+        pieces, s = spoken()
+        check(min(pieces[1:3]) > 0 and sum(pieces[1:3]) > sum(pieces) / 20, f"{which}, {s['up']:.0f} s after the start: core 3 does {pieces[3]} pieces of the work, cores 1 and 2 help with {pieces[1]} and {pieces[2]}")
+
+
+def turns():                                                   # of the monitor. QEMU has no counter of its lines, so the Pi goes by the clock
+    # 17 a second are 3.5 turns for each picture: whoever only looks at the time gives them 3 and 4 in turns, and it trembles. All shall stay for 4
+    for fps, name in ((60, "as fast as it can"), (17, "at most 17 a second")):
+        if pi.running():
+            pi.rm()
+        pi.new()
+        pi.settings(f"fps = {fps}", "screen = 640x400")        # few pixels: a busy computer is fast enough for them, too
+        pi.power_on()
+        ready()
+        # A busy computer makes pictures late, and those stay longer. Never shorter: that counts all the time. And it leaves the Pi alone for some
+        # seconds now and then: so for "nearly all" the best of many short stretches counts
+        s, short, seen_all, best, end = pi.state(), 0, 0, (0, 0, 0), time.time() + 150
+        first = s["times"]["held"]
+        while time.time() < end and (best[0] < 0.95 or seen_all < 200):
+            before = s
+            s = pi.wait_for(lambda: (s := pi.state())["screen"]["frames"] >= before["screen"]["frames"] + 60 and s, 60, "60 pictures")
+            held, planned = [b - a for a, b in zip(before["times"]["held"], s["times"]["held"])], s["screen"]["turns"]
+            if planned != before["screen"]["turns"]:           # it has just found out that it can draw faster, or not so fast
+                continue
+            most = min(planned, len(held) - 1)                 # the last number is for 5 turns and more
+            short, seen_all = short + sum(held[:most]), seen_all + sum(held)
+            best = max(best, (held[most] / sum(held), planned, sum(held)))
+        none = s["times"]["held"][0] - first[0]
+        check(seen_all >= 200 and not none and not short, f"{name}: of {seen_all} pictures {none} stay for 0 turns of the monitor, and {short} shorter than planned")
+        check(best[0] >= 0.95 and (fps == 60 or best[1] >= 4), f"{name}: in a calm stretch {best[0]:.0%} of {best[2]} pictures stay for {f'{best[1]} turns, as planned' if best[1] < 5 else f'5 turns or more, {best[1]} are planned'}")
+
+
+def bench():
+    parts_of_it = ("what comes before", "step 1", "step 2", "step 3")
+
+    def flow(*how):                                            # [cores, soft part, all, before, step 1, 2, 3 in ms, checksum] for each way to draw
+        said = pi.ask(" ".join(("bench flow", *how)), 600)
+        lines = re.findall(r"(?m)^ *(\d) +(\d) x \d +(?:screen|normal) +([\d.]+) +[\d.]+ +[\d.]+ +[\d.]+ +([\d.]+) +([\d.]+) +([\d.]+) +([\d.]+) +([0-9a-f]{8})$", said)
+        return [[int(c), int(cell), *map(float, ms), sum_] for c, cell, *ms, sum_ in lines]
+
+    pi.new()
+    shutil.copy(LAB / "test/moon.wav", pi.RUN)
+    pi.inside("mcopy", "-o", "-i", "/pi/card.img@@4M", "/pi/moon.wav", "::moon.wav")
+    pi.power_on()
+    ready()
+    runs = [flow("6"), flow("6")]
+    sums = [{row[1]: {r[-1] for r in rows if r[1] == row[1]} for row in rows} for rows in runs]          # for each size of the soft parts
+    good = len(runs[0]) == 12 and sums[0] == sums[1] and [len(s) for s in sums[0].values()] == [1, 1] and sums[0][4] != sums[0][8]
+    check(good, f"\"bench flow\" twice, {len(runs[0])} ways to draw the same pictures: the checksums {' and '.join(sorted(set().union(*sums[0].values())))} both times"
+          if good else f"\"bench flow\" twice: the checksums {sums}")
+    delay = 300                                                # ms: more than any of these parts takes, also on a busy computer
+    rows = runs[0] + runs[1]
+    for step, name in enumerate(parts_of_it):
+        for again in ("", ", at the second try"):              # others may begin with something big between the two runs that get compared
+            plain, late = flow("2"), flow("2", f"{step}:{delay * 1000}")
+            rows += plain + late
+            inside = [[a - b for a, b in zip(row[3:7], before[3:7])] for row, before in zip(late, plain)]
+            more = [statistics.median(column) for column in zip(*inside)]
+            good = len(late) == 12 and all(row[3 + step] >= delay for row in late) and all(abs(m - delay * (k == step)) < delay / 3 for k, m in enumerate(more))
+            if good: break
+        check(good, f"{name} made {delay} ms longer: the four parts take {', '.join(f'{m:+.1f}' for m in more)} ms more than before{again}")
+    off = max(abs(row[2] - sum(row[3:7])) for row in rows)
+    check(off < 0.01, f"the parts add up to the whole in all {len(rows)} lines, {off:.3f} ms apart at most")
+    if not with_model():
+        return
+    settled()
+    said = [pi.ask("bench ears moon.wav", 900) for _ in range(2)]
+    sums = [re.findall(r"(?m)^(?:moves|stands still) +\d+ +\d+ .* ([0-9a-f]{8})  ([0-9a-f]{8})$", text) for text in said]
+    check([len(s) for s in sums] == [10, 10] and len(set(sums[0] + sums[1])) == 1,
+          f"\"bench ears\" twice, {len(sums[0])} and {len(sums[1])} times the same sentence: the checksums of text and thoughts are {' and '.join(' '.join(s) for s in sorted(set(sums[0] + sums[1])))}")
+
+
+def script(name, *how):                                        # a test that can also be started alone. Its lines begin with "ok" or "BAD", and the rest is for whoever reads its log
+    told, there = [], (PROOF / name.removesuffix("-pi.py")).with_suffix(".txt")
+    p = subprocess.Popen([sys.executable, "-I", LAB / "test" / name, *how], env={**os.environ, "FLOW_OS_NAME": pi.NAME}, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    with there.open("w") as log:
+        for line in p.stdout:
+            log.write(line)
+            log.flush()
+            word, _, text = line.rstrip().partition(" ")
+            if word in ("ok", "BAD"):
+                told.append(check(word == "ok", text.strip()))
+    if p.wait() and all(told) or not told:
+        check(False, f"{name} stopped: see {there}")
+
+
+def update(): script("update-pi.py", pi.BOARD)                 # a new system over ssh
 
 
 # ---- one part in this process; or all of them, each in one of its own

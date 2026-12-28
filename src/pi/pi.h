@@ -10,6 +10,7 @@
 #include "../core/said.h"
 #include "../core/sound.h"
 #include <circle/spinlock.h>
+#include <circle/sysconfig.h>
 
 #define SYSTEM "flow-os-pi"
 
@@ -30,6 +31,9 @@ void let_others(unsigned ms = 0);                              // work, for at l
 [[noreturn]] void restart(void);
 int temperature(void);                                         // of the processor, in degrees; 0: nobody knows
 int clock_mhz(void);                                           // its real speed now, whatever it should be; 0: nobody knows
+struct processor { int mhz, degrees; unsigned weak, hot; };    // weak, hot: so often, when somebody asked, the firmware had held it back
+struct processor processor(bool ask = false);                  // since the last question: for the voltage, for the heat. ask: now, and not what
+                                                               // is known from the last 4 s. For tasks
 
 // While one of these lives, core 0 does not sleep when no task has anything to do: somebody asks the hardware again and again.
 struct awake { awake(void); ~awake(void); };
@@ -64,6 +68,15 @@ bool card_write(const char *name, const void *from, size_t n);  // all of it or,
 bool card_works(void);
 void card_size(unsigned *mb, unsigned *free_mb);
 bool card_ok(int result);                                      // of FatFs. false: the card did not answer
+// A new one instead of a file that the Pi needs for its start. card_new: writes NAME.new, reads it back and compares. card_switch: NAME.new becomes
+// NAME.img, and that becomes NAME.old. card_settle: puts in order what a power cut has left in the middle of it, and then
+// there is no NAME.new. NULL: well, or what went wrong
+const char *card_new(const char *name, const char *from, size_t n);
+const char *card_switch(const char *name);
+const char *card_settle(const char *name);
+bool card_has(const char *name, const char *what, size_t n);   // NAME.img is this already
+bool card_rename(const char *from, const char *to);
+void card_rest(void);                                          // nobody gets anything from it any more, until the Pi starts again
 
 // ---- screen.cpp
 
@@ -71,23 +84,71 @@ struct screen { int w, h, pages; size_t pitch; unsigned turn; };               /
 extern struct screen screen;
 bool screen_open(int w, int h);
 uint32_t *screen_page(int page);                               // slow memory, only for writing
-void screen_flip(int page);                                    // shows this one
+bool screen_flip(int page);                                    // shows this one. false: the firmware does not do it
+uint64_t turn_time(uint64_t n);                                // when the n-th turn of the monitor begins (clock_us). A page changes only then
+uint64_t turn_number(uint64_t us);                             // which one that is
+void turn_look(void);                                          // where is the monitor now? Only for core 1, some times for each picture
 
 // ---- cores.cpp: the picture
 
-struct look { bool voice, outward, words, console, power; };   // what the keys change
+struct look { bool voice, outward, words, console, power, bar; int late; };              // what the keys change. bar, late: for tests, see "bar"
 extern volatile struct look look;
 extern struct pointer pointer;                                 // written by usb.cpp
 extern volatile uint32_t pointer_seen;                         // when it moved, in ms
-struct drawn { float fps, ms; int cell; unsigned frames; struct sound_frame sound; };
+struct drawn { float fps, ms; int cell; unsigned frames; struct sound_frame sound; int turns; unsigned odd; uint32_t since; };
+// turns: of the monitor, for each picture. odd: so many came at another one. since: the first picture (now())
 struct drawn picture(void);                                    // how it goes
 void picture_status(const char *line);                         // the second line of text
 void cores_start(void);
 void cores_call(void);                                         // speech_thinks() is true from now on
+typedef void cores_errand(struct flow *flow, uint32_t *page);   // something else for core 1 to do, between two pictures. page: nobody sees it
+bool cores_ask(cores_errand *what);                            // false: there is no picture, or the errand before is not done yet
+bool cores_asked(void);                                        // it is not done yet
+void cores_step(int step, int cores);                          // for an errand: a step of a picture, on so many cores
+bool cores_write(void);                                        // and this: writes down speech together with all others. false: just now there is none
 void cores_panic(void);                                        // the last lines of the log instead of the picture; then nothing more
+void cores_leave(void (*way)(void));                           // cores 1 to 3 stop drawing, and each goes this way, from which nobody comes back. Again if one does not hear
 extern struct console console;                                 // the shell on the screen
 extern struct editor typed;
 extern CSpinLock console_lock;                                 // for both
+
+// ---- times.cpp: how fast everything really is. All of it since the start or "times new", in us if nothing else is said
+
+struct spent { unsigned n; uint64_t us; uint32_t most; };      // how often, together, the longest one
+enum { TIMES_HELD = 6 };
+struct times {
+    struct spent draw[CORES][FLOW_STEPS];                      // pieces of the picture, for each core and step
+    struct spent hear[CORES];                                  // pieces of speech to text, for each core
+    struct spent flip;                                         // how long the firmware takes to show a page
+    unsigned held[TIMES_HELD];                                 // so many pictures stayed on the monitor for 0, 1, 2, 3, 4, or 5 and more of its turns
+    unsigned odd;                                              // and so many came at another turn than planned
+    unsigned phrases;                                          // that the model on the card has written down. Of the last one, in ms:
+    uint32_t waited_ms, worked_ms;                             // from its last word until the writing began, and the writing
+    unsigned phrase_pieces[CORES];                             // and the pieces of it that each core has done
+    unsigned guesses_right, guesses_wrong;                     // begun in the pause, before the phrase was over; wrong: somebody went on speaking
+    struct spent picture, step[FLOW_STEPS];                    // whole pictures without waiting and flip, and their steps, as core 1 sees them
+};
+enum { TIMES_QUIET, TIMES_WRITING, TIMES_KINDS, TIMES_ALL = -1 };                      // writing: while the model on the card works
+struct times times(int kind = TIMES_ALL);
+void times_new(void);                                          // counts from now on
+uint32_t times_since(void);                                    // for so many ms
+void times_pause(bool on);                                     // what is done now does not count
+void times_draw(int step, uint32_t us);                        // each core counts its own work
+void times_hear(uint32_t us);
+void times_begin_picture(bool writes);                         // while text is written: from here to the next one all counts so. This and the next two: only core 1
+void times_flip(uint32_t us);
+void times_held(unsigned turns, bool odd);
+void times_begin(void);                                        // the writing of a phrase, or of a guess, begins. Only core 0
+void times_phrase(uint32_t waited_ms, uint32_t worked_ms);     // only core 0
+void times_guess(bool right);                                  // only core 0
+void times_step(int step, uint32_t us);                        // these two: core 1
+void times_picture(uint32_t us);
+
+// ---- bench.cpp: the same work again and again, to compare two versions (its commands: shell.h); and the counters inside of the processor
+
+enum { PMU_HEAR = FLOW_STEPS, PMU_SLOTS = PMU_HEAR + 5 };      // the steps of a picture, then what ears_kind() tells apart
+void pmu_from(void);                                           // before a piece of work, and after it. Does nothing until somebody types "pmu"
+void pmu_to(int slot);
 
 // ---- mic.cpp
 
@@ -134,11 +195,12 @@ CNetSubSystem *wifi_net(void);
 
 // ---- listen.cpp: speech to text
 
-struct writing { enum said_state state; int part, ms; char text[1600]; };              // ms: from the end of the phrase until it was there
+struct writing { enum said_state state; int part, ms; char text[1600]; };              // ms: from the last word until it was there
 struct spoken { unsigned number; uint32_t ended; float seconds; struct writing by[SAID_ROWS]; };
 struct speech {                                                // how it goes, in numbers
     bool on;
     unsigned phrases;
+    uint32_t seen;                                             // ears_seen() of all phrases that the model on the card has written down, added up
     int writers;
     struct { char name[16]; bool busy; unsigned written, failed, lost; int ms; } by[SAID_ROWS];
 };
@@ -149,6 +211,8 @@ void speech_turn(bool on);
 // A WAV file instead of the microphone. For a shell: show gets the number of each phrase as soon as it is written down, and gone says that
 // nobody waits for them any more. NULL: all went well
 const char *speech_hear(const char *path, void (*show)(class Shell *, unsigned number), bool (*gone)(class Shell *), class Shell *);
+// The phrase that the microphone hears just now is over, and this comes back when nobody writes any more. false: that takes longer than a minute
+bool speech_finish(bool (*gone)(class Shell *), class Shell *);
 bool speech_thinks(void);                                      // the model on the card has work, for any core
 enum { SPEECH_PIECE = 2500 };                                  // us: no piece of it takes longer on a real Pi. In the emulator 50 ms
 bool speech_piece(void);                                       // does one. false: just now the others have all of them
@@ -168,3 +232,17 @@ void shell_key(const char *keys);                              // from a keyboar
 void remote_start(CNetSubSystem *net);                         // only if flow.txt names a key that may come in
 int remote_inside(char *who, size_t size);                     // how many are logged in, and the names of their keys
 void remote_end(void);                                         // the Pi starts again: says goodbye to everybody
+
+// ---- loops.cpp: some loops exist twice or three times, ../core/loops.h
+
+void loops_start(void);                                        // finds out which ones are faster here. Before the other cores start
+void loops_take(int way);                                      // 0: all as always. 1: all for a Cortex-A53. 2: also the halves eight deep. -1: what was faster
+const struct race *loops_race(int n);                          // NULL: there are no more
+int loops_way(int n);                                          // which one of them runs now
+const char *loops_name(int way);
+
+// ---- update.cpp: a new system from another computer, first only into the memory and then onto the card
+
+void update_start(void);                                       // was this one started that way?
+void update_state(bool *tried, bool *kept);
+void update_came(void);                                        // somebody with the key of update_key is here: so this system can be reached

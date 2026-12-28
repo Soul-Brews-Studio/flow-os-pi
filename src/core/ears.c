@@ -164,6 +164,14 @@ int ears_words(struct ears *e, void *memory, const void *file, size_t n)
 
 // ---- cutting
 
+// All clocks here are those of a Cortex-A72. The Cortex-A53 of a Pi 3 does one instruction after the other and needs about three times as
+// many (calculated, not measured), so its pieces have to be that much smaller to fit between two pictures
+#if defined RASPPI && RASPPI < 4
+enum { SLOWER = 3 };
+#else
+enum { SLOWER = 1 };
+#endif
+
 // How many clocks a step takes, about, decides into how many pieces it is cut. Two cores and three can share six pieces, twelve and so on
 static int cut(struct ears *e, void (*work)(struct ears *, struct hand *, int, int), int count, int unit, double clocks)
 {
@@ -173,6 +181,7 @@ static int cut(struct ears *e, void (*work)(struct ears *, struct hand *, int, i
     e->count = count;
     e->unit = unit;
     e->done += clocks;
+    clocks *= SLOWER;
     const int six = 6 * (int)ceil(least((int)(clocks / good), 100000) / 6.0 + 0.01);
     e->pieces = most(1, least(units, clocks < 60e3 ? 1 : clocks < 200e3 ? 3 : six));
     return e->pieces;
@@ -523,6 +532,15 @@ static void work_best(struct ears *e, struct hand *h, int from, int to)
 // With a file of words: the few best tokens of each frame, written over its scores. Then one core follows several texts at the same time
 struct guesses { struct guess best[WORDS_GUESSES]; int count; float nothing; };
 
+static void see(struct ears *e, uint32_t token, float score)    // only one core at a time
+{
+    uint32_t bits;
+    memcpy(&bits, &score, sizeof bits);
+    e->seen = ((e->seen ^ token) * 16777619u ^ bits) * 16777619u;
+}
+
+uint32_t ears_seen(const struct ears *e) { return e->seen; }
+
 static void work_guess(struct ears *e, struct hand *h, int from, int to)
 {
     (void)h;
@@ -540,6 +558,8 @@ static void work_follow(struct ears *e, struct hand *h, int from, int to)
     for (int t = from; t < to; t++) {
         struct guesses g;
         memcpy(&g, frame_y(e, e->at + t), sizeof g);
+        for (int i = 0; i < g.count; i++) see(e, g.best[i].token, g.best[i].p);
+        see(e, (uint32_t)e->net.tokens, g.nothing);
         words_frame(e->words, g.best, g.count, g.nothing);
     }
 }
@@ -550,6 +570,7 @@ static void collapse(struct ears *e)                           // the same token
     e->tokens = 0;
     for (int t = 0; t < e->frames; t++) {
         const uint32_t token = e->token[t];
+        see(e, token, 0);                                      // others have written over its scores already
         if (token != before && token != (uint32_t)e->net.tokens) e->token[e->tokens++] = token;
         before = token;
     }
@@ -613,6 +634,7 @@ static bool decide(struct ears *e)                             // true: there is
     while (e->at < end) {
         const float *score = frame_y(e, e->at - first);
         const int token = best(score, n->tokens + 1);
+        see(e, (uint32_t)token, score[token]);
         int step = n->steps ? best(score + n->tokens + 1, n->steps) : token == n->tokens;
         if (token == n->tokens) {                              // nothing (more) in this frame
             e->at += most(step, 1);
@@ -643,12 +665,34 @@ static void offer(struct ears *e, uint64_t step, int pieces)
 
 static void tell(struct ears *e, float progress) { __atomic_store(&e->progress, &progress, __ATOMIC_RELEASE); }
 
+// A first step with nothing in it, after which somebody begins the real one. Not before now: other cores may be asking already
+static void start(struct ears *e)
+{
+    __atomic_store_n(&e->stop, false, __ATOMIC_RELAXED);
+    cut(e, work_nothing, 1, 1, 0);
+    offer(e, 0, 1);
+}
+
+void ears_stop(struct ears *e) { __atomic_store_n(&e->stop, true, __ATOMIC_RELAXED); }
+
+void ears_prepare(struct ears *e)
+{
+    tell(e, 0);
+    __atomic_store_n(&e->known, 0, __ATOMIC_RELEASE);
+    e->samples = e->tens = e->tokens = e->part = 0;
+    e->frames = sizes(&e->net, e->longest).frames;
+    e->step = e->placed < e->frames ? SUB : READY;             // the table comes after this one
+    e->done = 0, e->all = 1;
+    start(e);
+}
+
 void ears_hear(struct ears *e, const int16_t *sound, int samples)
 {
     const struct network *n = &e->net;
     const struct layer *l = e->layer;
     tell(e, 0);
     __atomic_store_n(&e->known, 0, __ATOMIC_RELEASE);
+    e->seen = 2166136261u;
     e->sound = sound;
     e->samples = least(samples, e->longest);
     e->tens = e->samples / n->hop;
@@ -670,10 +714,7 @@ void ears_hear(struct ears *e, const int16_t *sound, int samples)
     e->all = 15e3 * e->tens + front + n->layers * layer;
     if (e->ctc) e->all += clocks(&n->score, e->frames) + (n->blocks ? n->blocks * 3 * clocks(&n->ctc[0].out, e->frames) : 0);
     else e->all += clocks(&n->join_enc, e->frames) + e->frames * (clocks(&n->join_score, 2) + clocks(&n->pred_x, 1));
-
-    // a first step with nothing in it, after which somebody begins the real one. Not before now: other cores may be asking already
-    cut(e, work_nothing, 1, 1, 0);
-    offer(e, 0, 1);
+    start(e);
 }
 
 float ears_done(const struct ears *e)
@@ -697,7 +738,7 @@ static void advance(struct ears *e)                            // which step com
         e->back = !e->back;
         if (!e->back) e->part++;
         e->step = PLACE;
-        if (e->part == n->layers) e->part = 0, e->placed = e->frames, e->step = FF1;
+        if (e->part == n->layers) e->part = 0, e->placed = e->frames, e->step = e->samples ? FF1 : READY;
         break;
     case FF2_OUT:
         e->step = FF1;
@@ -802,6 +843,18 @@ static int next_step(struct ears *e)                           // begins it; how
 
 static float progress(const struct ears *e) { return __builtin_fminf((float)(e->done / e->all), 0.99f); }
 
+int ears_kind(const struct ears *e)                            // another core may just begin the next step: then it is that one, or this one
+{
+    switch (__atomic_load_n(&e->step, __ATOMIC_RELAXED)) {
+    case MEL: case LEVEL: case HALVE: case HALVE_AGAIN: return 0;
+    case SUB: case PLACE_ROWS: case FF1_IN: case FF1_OUT: case ATT_QKV: case ATT_OUT: case CONV_IN: case CONV_OUT: case FF2_IN: case FF2_OUT:
+    case CTC_IN: case CTC_OUT: case SCORE: case HEAR: case GATES: case AHEAD: return 1;
+    case ATT_LOOK: return 2;
+    case CONV_DEEP: case CTC_DEEP: return 3;
+    default: return 4;
+    }
+}
+
 int ears_pieces(struct ears *e)
 {
     const int pieces = next_step(e);
@@ -816,9 +869,9 @@ int ears_help(struct ears *e)
     const uint64_t mine = __atomic_fetch_add(&e->ticket, 1, __ATOMIC_ACQ_REL);                          // may be of the next step already
     const int piece = (int)(mine & MANY);
     if (piece >= (int)(mine >> 20 & MANY)) return 0;           // somebody was faster
-    ears_piece(e, piece);
+    if (!__atomic_load_n(&e->stop, __ATOMIC_RELAXED)) ears_piece(e, piece);
     if (__atomic_sub_fetch(&e->left, 1, __ATOMIC_ACQ_REL)) return 1;
-    const int pieces = next_step(e);                           // the last one of a step begins the next
+    const int pieces = __atomic_load_n(&e->stop, __ATOMIC_RELAXED) ? 0 : next_step(e);                  // the last one of a step begins the next
     if (pieces) tell(e, progress(e));
     offer(e, (mine >> 40) + 1, pieces);
     if (!pieces) tell(e, 1);                                   // the very last thing: now somebody may begin another phrase

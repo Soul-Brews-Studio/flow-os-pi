@@ -1,10 +1,12 @@
 // The shell: a line of words, and an answer. It runs at the serial port, on the screen with a USB keyboard (F1), and once for everybody who
 // comes in with ssh (remote.cpp). All of them show the log, too.
 #include "shell.h"
+#include "../core/loops.h"
 #include <circle/memory.h>
 #include <circle/sched/scheduler.h>
 #include <circle/serial.h>
 #include <circle/synchronize.h>
+#include <circle/util.h>
 #include <fatfs/ff.h>
 #include <string.h>
 
@@ -143,9 +145,10 @@ static void show_log(Shell *s, char **)
 
 static void show_state(Shell *s, char **)
 {
-    static char all[4000];
-    state(all, sizeof all);
-    s->print("%s\n", all);
+    static char all[8000];
+    const int n = state(all, sizeof all);
+    for (int i = 0; i < n; i += 2000) s->print("%.*s", n - i < 2000 ? n - i : 2000, all + i);              // print() has room for 4200
+    s->print("\n");
 }
 
 static bool put(FIL *f, const void *from, size_t n)
@@ -183,7 +186,7 @@ static void record(Shell *s, char **w)
         while ((there = mic_frames() - at) < least(left, LEAST) && now() - since < 1000) let_others(5);
         const uint32_t n = least(least(there, MOST), left);
         if (there < least(left, LEAST)) trouble = "the microphone is silent";
-        else if (s->gone()) trouble = "nobody waits for it any more";
+        else if (s->stopped()) trouble = "nobody waits for it any more";
         else if (mic().rate != m.rate) trouble = "another microphone has taken over, with another rate";
         else if (!mic_copy(at, frames, n)) trouble = "the card is too slow";
         else if (!put(&f, frames, n * 4)) trouble = "the card is full, or broken";
@@ -233,7 +236,7 @@ static void hear(Shell *s, char **w)
     char p[256];
     path(p, sizeof p, w[1]);
     unsigned before = speech().phrases;
-    const char *trouble = speech_hear(p, print_said, [](Shell *shell) { return shell->gone(); }, s);
+    const char *trouble = speech_hear(p, print_said, [](Shell *shell) { return shell->stopped(); }, s);
     if (trouble) s->print("%s: %s\n", w[1], trouble);
     else if (speech().phrases == before) s->print("no voice in it\n");
 }
@@ -254,6 +257,15 @@ static void set_look(Shell *s, char **w)
 static void set_bars(Shell *s, char **w) { choice(s, w, "in", "out", &look.outward); }
 static void set_text(Shell *s, char **w) { choice(s, w, "off", "on", &look.words); }
 static void set_power(Shell *s, char **w) { choice(s, w, "off", "on", &look.power); }
+
+// For a film in slow motion. A page that changes while the monitor is in the middle of a picture breaks the bar into two. LATE asks for the page
+// so many hundredths of a turn after its beginning: then a break says that the firmware does not wait for the end of a picture
+static void set_bar(Shell *s, char **w)
+{
+    int late = 0;
+    if (*w[2] && !number_read(w[2], 0, 80, &late)) return s->print("bar on LATE, from 0 to 80 hundredths of a turn, for example: bar on 50\n");
+    if (choice(s, w, "off", "on", &look.bar)) look.late = look.bar ? late : 0;
+}
 
 static void set_speech(Shell *s, char **w)
 {
@@ -282,10 +294,70 @@ static void leave(Shell *s, char **)
     if (!s->leave()) s->print("this shell has no end. Only one that came with ssh does\n");
 }
 
-static void crash(Shell *, char **)
+static void crash(Shell *s, char **)
 {
+    s->goodbye();                                              // else ssh waits for a Pi that does not say anything any more
     let_others(100);
     *(volatile int *)0xDEAD00000000 = 1;                       // there is no such memory
+}
+
+static double ms(const struct spent &s) { return s.n ? (double)s.us / s.n / 1000 : 0; }
+
+static void show_times(Shell *s, char **w)
+{
+    static const char *const step_name[FLOW_STEPS] = { "step 1, rim and bars", "step 2, soft parts", "step 3, pixels, text" };
+    if (!strcmp(w[1], "new")) return times_new();
+    if (*w[1]) return s->print("times, or: times new\n");
+    const struct times all = times();
+    s->print("counted for %u s. ms, on average and the longest\n", times_since() / 1000);
+    for (int kind = 0; kind < TIMES_KINDS; kind++) {
+        const struct times t = times(kind);
+        const unsigned n = t.picture.n;
+        s->print("%s: %u pictures\n", kind == TIMES_QUIET ? "no phrase to write down" : "while a phrase gets written down, by core 3", n);
+        if (!n) continue;
+        double steps = 0;
+        s->print("  %-22s%8.3f%9.3f\n", "a picture", ms(t.picture), t.picture.most / 1000.);
+        for (const struct spent &step : t.step) steps += (double)step.us / 1000 / n;
+        s->print("  %-22s%8.3f\n", "= sound, words", ms(t.picture) - steps);
+        for (int step = 0; step < FLOW_STEPS; step++) {
+            s->print("  + %-20s%8.3f%9.3f   of it work on core", step_name[step], ms(t.step[step]), t.step[step].most / 1000.);
+            for (int core = 1; core < CORES; core++) s->print("%s %d: %.3f", core > 1 ? "," : "", core, (double)t.draw[core][step].us / 1000 / n);
+            s->print("\n");
+        }
+        s->print("  %-22s%8.3f%9.3f   (%u of them)\n", "the page gets shown", ms(t.flip), t.flip.most / 1000., t.flip.n);
+        s->print("  turns of the monitor that a picture stayed:");
+        for (int i = 0; i < TIMES_HELD; i++) s->print("%s %d%s: %u", i ? "," : "", i, i == TIMES_HELD - 1 ? " or more" : "", t.held[i]);
+        s->print(". %u came at another turn than planned\n", t.odd);
+    }
+    s->print("now a picture should stay for %d turn%s of the monitor", picture().turns, picture().turns == 1 ? "" : "s");
+    if (screen.turn) s->print(", %.2f ms each", screen.turn / 1000.);
+    s->print("\nphrases written down: %u", all.phrases);
+    if (all.phrases) s->print(". The last one began %u ms after its last word and took %u ms; pieces done by core 0: %u, 1: %u, 2: %u, 3: %u", all.waited_ms, all.worked_ms, all.phrase_pieces[0], all.phrase_pieces[1],
+                              all.phrase_pieces[2], all.phrase_pieces[3]);
+    if (all.guesses_right + all.guesses_wrong) s->print(". Begun in a pause: %u, in vain: %u", all.guesses_right + all.guesses_wrong, all.guesses_wrong);
+    s->print("\n");
+    for (int core = 0; core < CORES; core++)
+        if (all.hear[core].n) s->print("  core %d: %u pieces of speech, %.3f ms each, the longest %.3f\n", core, all.hear[core].n, ms(all.hear[core]), all.hear[core].most / 1000.);
+    const struct processor p = processor();
+    s->print("processor: %d MHz, %d degrees, held back %u times for the voltage, %u times for the heat\n", p.mhz, p.degrees, p.weak, p.hot);
+}
+
+static void loops(Shell *s, char **w)
+{
+    const char *const way[] = { "auto", "old", "new", "deep" };
+    int to = -1;
+    if (*w[1]) {
+        for (int i = 0; i < 4; i++)
+            if (!strcmp(w[1], way[i])) to = i;
+        if (to < 0) return s->print("loops auto, or: loops old, or: loops new, or: loops deep (new, and the halves eight deep)\n");
+        loops_take(to - 1);
+    }
+    const struct race *r;
+    for (int i = 0; (r = loops_race(i)); i++) {
+        s->print("%-7s", r->name);
+        for (int k = 0; k < r->ways; k++) s->print(" %s %u us%s,", loops_name(k), r->us[k], r->same[k] ? "" : " (OTHER RESULTS)");
+        s->print(" chosen at the start: %s. Now: %s\n", loops_name(r->way), loops_name(loops_way(i)));
+    }
 }
 
 static const struct command { const char *name, *words, *what; void (*run)(Shell *s, char **words); } commands[] = {
@@ -307,16 +379,26 @@ static const struct command { const char *name, *words, *what; void (*run)(Shell
     { "cat", "FILE", "shows one", cat },
     { "ps", "", "who does what", ps },
     { "mem", "", "memory, temperature", mem },
+    { "times", "[new]", "how fast everything really is; new: counts from now on", show_times },
     { "state", "", "everything, as one line of JSON; also at http://ADDRESS/state", show_state },
     { "log", "", "what happened", show_log },
     { "exit", "", "ends this shell, if you came with ssh (or Ctrl-D)", leave },
     { "reboot", "", "starts again", again },
-    { "crash", "", "breaks the system, to see what it looks like. Only the power switch helps after that", crash },
+    { "layer", "[off]", "tries whether the display hardware enlarges a small picture over ours, for a minute", gpu_layer },
+    { "gpu", "", "tries whether the 3D part of a Raspberry Pi 3 draws for us, and how fast", gpu_probe },
+    { "crash", "", "breaks the system, to see what it looks like. Only the power switch helps after that, or the watchdog after \"try\"", crash },
+    { "loops", "[auto|old|new|deep]", "which loops suit this processor, and how fast each one was at the start", loops },
+    { "bench", "flow|ears FILE", "the same work again and again, to compare versions", bench },
+    { "pmu", "[off]", "counts inside of the processor from now on; again: shows it", pmu },
+    { "bar", "on [LATE]|off", "a white bar that moves by the same step in each turn of the monitor, to film it", set_bar },
+    { "try", "SHA256", "starts the kernel that comes along with this, over ssh with the key of update_key. The card stays as it is", update_try },
+    { "keep", "", "writes the system that was started with \"try\" onto the card", update_keep },
+    { "back", "", "the one before it again, from the next start on", update_back },
 };
 
 static void help(Shell *s, char **)
 {
-    for (const struct command &c : commands) s->print("%-7s%-16s%s\n", c.name, c.words, c.what);
+    for (const struct command &c : commands) s->print("%-7s%-21s%s\n", c.name, c.words, c.what);
 }
 
 int Shell::run(void)
@@ -331,7 +413,7 @@ int Shell::run(void)
     }
     if (!*word[0]) return 0;
     for (const struct command &c : commands)
-        if (!strcmp(word[0], c.name)) return c.run(this, word), 0;
+        if (!strcasecmp(word[0], c.name)) return failed = 0, halted = false, c.run(this, word), failed;
     print("%s? \"help\" lists what there is\n", word[0]);
     return 127;
 }
@@ -360,7 +442,10 @@ void Shell::Run(void)
     for (show(); !over;) {
         tell_log();
         char keys[64];
-        int n = read(keys, sizeof keys);
+        int n = early_n;
+        memcpy(keys, early, sizeof keys);                      // what was typed while the last command ran comes first
+        early_n = 0;
+        if (!n) n = read(keys, sizeof keys);
         bool changed = false;
         for (int i = 0; i < n && !over; i++) {
             enum edit e = edit(keys[i]);

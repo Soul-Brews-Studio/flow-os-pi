@@ -33,9 +33,20 @@ void ears_piece(struct ears *e, int piece);
 // Or without anybody who leads: every core that has time calls this, until ears_done is 1. It does one piece, and whoever ends a step
 // begins the next one. 0: just now there is nothing to do, others are busy with the last pieces of a step (or the text is ready)
 int ears_help(struct ears *e);
+// Nobody wants this text any more. For the core that has begun it; the others may be in the middle of a piece. They end that one and leave
+// out all others, and then ears_done is 1. Before that no other phrase may begin. What ears_text says after it is of no use
+void ears_stop(struct ears *e);
+// Once after ears_start, in the place of ears_hear, and then the same way until ears_done is 1: what is the same for all phrases gets
+// calculated now. Without it the first phrase does that, and each one that is longer than all before
+void ears_prepare(struct ears *e);
 // UTF-8, always whole characters and a 0 at the end; returns the length. Any core, at any time but during ears_hear: before the end it is
 // what is known so far
 int ears_text(const struct ears *e, char *to, size_t size);
+// What kind of work its step is, for whoever counts: 0 sound into a picture, 1 matrices, 2 attention, 3 filters, 4 all the rest
+int ears_kind(const struct ears *e);
+// When ears_done is 1: a checksum over the best tokens of each moment and how sure the network was of them. For comparing two versions: the text alone
+// hides about half of all small mistakes
+uint32_t ears_seen(const struct ears *e);
 float ears_done(const struct ears *e);                         // 0..1, about; 1 only when the text is ready. Any core may ask at any time
 
 // Some models have two ways from what was heard to the text: a quick one that takes each moment for itself (CTC), and one that also

@@ -159,7 +159,7 @@ static void test_shade(void)
     static const int from[] = { INT_MIN, -9, 0, 5, H - 1, W - 1, W, INT_MAX }, long_[] = { INT_MIN, -1, 0, 1, 40, 400, INT_MAX };
     for (int i = 0; i < 8 * 8 * 7 * 7; i++) {
         const int x = from[i % 8], y = from[i / 8 % 8], w = long_[i / 64 % 7], h = long_[i / 64 / 7];
-        const int keep = i % 5 * 80 - 40, y0 = i % 3 * 20, rows = 30;
+        const int keep = i % 6 == 5 ? 64 : i % 5 * 80 - 40, y0 = i % 3 * 20, rows = 30;
         uint32_t *to = malloc((size_t)((W + 2) * rows) * 4);
         for (int k = 0; k < (W + 2) * rows; k++) to[k] = BACK;
         letters_shade(to, (W + 2) * 4, W, y0, y0 + rows, x, y, w, h, keep);

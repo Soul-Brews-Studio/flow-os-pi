@@ -31,6 +31,8 @@ struct ssh {
     enum { SSH_NOTHING, SSH_SHELL, SSH_COMMAND } wants;
     bool terminal;                                             // somebody sits at one: with a prompt, an echo, and lines that end with \r\n
     char command[200];
+    const char *takes;                                         // set it after ssh_start(): a command that begins like this gets its input, byte by byte, with ssh_typed().
+                                                               // For all others nobody reads what is sent along. NULL: there is no such command
     unsigned packets;                                          // good ones that have come: if it grows, the other side is alive
 
     // nobody but ssh.c looks at the rest
@@ -49,7 +51,7 @@ struct ssh {
     struct ssh_lock { bool on; uint32_t number; uint8_t key[64]; } lock_in, lock_out;
     uint8_t next_in[64];
     enum { CHANNEL_NONE, CHANNEL_OPEN, CHANNEL_CLOSED } channel;                   // CLOSED: by us
-    bool ended, finish, ask;
+    bool ended, finish, ask, input;
     uint32_t theirs, most, window_out, window_in, eaten;
     size_t typed_n;
     char typed[SSH_TYPED];

@@ -5,6 +5,7 @@
 #include <circle/timer.h>
 #include <fatfs/ff.h>
 #include <fatfs/diskio.h>
+#include <string.h>
 
 static CEMMCDevice *card;
 static FATFS files;
@@ -132,4 +133,166 @@ bool card_load(const char *name, char *to, size_t n)
     }
     f_close(&f);
     return ok;
+}
+
+// ---- a new file in the place of one that the Pi needs for its start. For the way there is a rule: whatever moment the power goes off, NAME.img is a
+// whole one, the old or the new. FatFs cannot do that: it has to delete the old name before another file can get it. But where a file lies on the card
+// and how long it is stands in its entry in the folder, 32 bytes that lie in one sector, and a card writes a sector as a whole or not at all. So the
+// new file is written beside the old one, and then one sector turns the name over to it.
+//
+// Between the steps two names mean the same file for a moment. Deleting one of them would take the other one's data away: card_settle() finds that
+// after a power cut, and takes only the name
+
+static const char no_answer[] = "the card does not answer, or it is full";
+
+struct entry { LBA_t sector; unsigned at; DWORD first, size; };                    // where it stands, and what it says
+
+static void in_folder(char (&to)[80], const char *name, const char *end) { text(to, sizeof to, "SD:/%s%s", name, end); }
+
+static bool entry_find(const char *path, struct entry *e)
+{
+    FIL f;
+    *e = { };
+    if (!card_ok(f_open(&f, path, FA_READ))) return false;
+    *e = { f.dir_sect, (unsigned)(f.dir_ptr - files.win), f.obj.sclust, (DWORD)f.obj.objsize };
+    return f_close(&f), files.fs_type == FS_FAT32 && e->sector && e->at <= FF_MAX_SS - 32;
+}
+
+static bool entry_point(const struct entry *e, DWORD first, DWORD size)            // this name now means that file. One sector gets written, once
+{
+    alignas(64) static BYTE sector[FF_MAX_SS], again[FF_MAX_SS];
+    if (!ff_mutex_take(files.ldrv)) return false;
+    // FatFs may have changed a sector for another task, a recording for example, and not have written it yet. Below it forgets what it has, so that comes first
+    bool ok = !files.wflag || !disk_write(files.pdrv, files.win, files.winsect, 1);
+    if (ok && files.wflag && files.winsect - files.fatbase < files.fsize && files.n_fats == 2)      // the table of clusters is there twice
+        disk_write(files.pdrv, files.win, files.winsect + files.fsize, 1);
+    if (ok) files.wflag = 0;
+    ok = ok && !disk_read(files.pdrv, sector, e->sector, 1);
+    BYTE *b = sector + e->at;
+    const WORD high = (WORD)(first >> 16), low = (WORD)first;
+    memcpy(b + 20, &high, 2);
+    memcpy(b + 26, &low, 2);
+    memcpy(b + 28, &size, 4);
+    ok = ok && !disk_write(files.pdrv, sector, e->sector, 1) && !disk_ioctl(files.pdrv, CTRL_SYNC, NULL);
+    ok = ok && !disk_read(files.pdrv, again, e->sector, 1) && !memcmp(sector, again, sizeof sector);
+    if (!files.wflag) files.winsect = (LBA_t)-1;               // FatFs may still have the sector as it was
+    ff_mutex_give(files.ldrv);
+    return ok;
+}
+
+static bool name_drop(const char *path, const struct entry *e)                     // the name goes, the data stays: another name has it
+{
+    return entry_point(e, 0, 0) && card_ok(f_unlink(path));
+}
+
+// There is no file with the new name, or an empty one. Not with f_rename: a long name is several entries, and they can lie in two sectors. With the power off
+// between these, a short name would stay that nobody looks for, and it would still mean the data of the file. So the old name loses the data first
+static bool name_move(const char *from, const char *to)
+{
+    FIL f;
+    struct entry had, gets;
+    return card_ok(f_open(&f, to, FA_WRITE | FA_CREATE_ALWAYS)) && card_ok(f_close(&f)) && entry_find(from, &had) && had.first && entry_find(to, &gets)
+        && entry_point(&gets, had.first, had.size) && name_drop(from, &had);
+}
+
+bool card_rename(const char *from, const char *to)
+{
+    awake stay;
+    char a[80], b[80];
+    in_folder(a, from, "");
+    in_folder(b, to, "");
+    return works && name_move(a, b);
+}
+
+const char *card_settle(const char *name)
+{
+    awake stay;
+    char path[3][80];
+    struct entry img, old, fresh;
+    in_folder(path[0], name, ".img");
+    in_folder(path[1], name, ".old");
+    in_folder(path[2], name, ".new");
+    if (!works || !entry_find(path[0], &img) || !img.first) return "the card has no such file, or it is not FAT32";
+    entry_find(path[1], &old);
+    entry_find(path[2], &fresh);
+    if (fresh.first && (fresh.first == img.first || fresh.first == old.first)) {
+        if (!name_drop(path[2], &fresh)) return no_answer;
+        fresh = { };
+    }
+    if (old.first && old.first == img.first) {
+        if (!name_drop(path[1], &old)) return no_answer;
+        old = { };
+    }
+    if (!old.first && fresh.first && fresh.size) {             // it was written to its end, or its entry would not say how long it is
+        if (!name_move(path[2], path[1])) return no_answer;
+        fresh = { };
+    }
+    if (fresh.sector && !card_ok(f_unlink(path[2]))) return no_answer;             // nobody else has its data
+    return NULL;
+}
+
+enum { AT_ONCE = 32 << 10 };                                   // the others get their turn in between
+
+static bool file_is(const char *path, const char *what, size_t n)
+{
+    FIL f;
+    UINT done;
+    if (!card_ok(f_open(&f, path, FA_READ))) return false;
+    bool ok = f_size(&f) == n;
+    char *back = ok ? new char[AT_ONCE] : NULL;
+    for (size_t at = 0; ok && at < n; at += done, let_others())
+        ok = card_ok(f_read(&f, back, AT_ONCE, &done)) && done && !memcmp(back, what + at, done);
+    f_close(&f);
+    delete[] back;
+    return ok;
+}
+
+bool card_has(const char *name, const char *what, size_t n)
+{
+    awake stay;
+    char path[80];
+    in_folder(path, name, ".img");
+    return works && file_is(path, what, n);
+}
+
+const char *card_new(const char *name, const char *from, size_t n)
+{
+    awake stay;
+    char path[80];
+    FIL f;
+    UINT done;
+    in_folder(path, name, ".new");
+    if (!works || !card_ok(f_open(&f, path, FA_WRITE | FA_CREATE_ALWAYS))) return no_answer;
+    bool ok = true;
+    for (size_t at = 0; ok && at < n; at += done, let_others()) {
+        const UINT some = n - at < AT_ONCE ? (UINT)(n - at) : (UINT)AT_ONCE;
+        ok = card_ok(f_write(&f, from + at, some, &done)) && done == some;
+    }
+    ok = card_ok(f_close(&f)) && ok;
+    if (!ok) return f_unlink(path), no_answer;
+    if (file_is(path, from, n)) return NULL;
+    f_unlink(path);                                            // it is as long as it should be: card_settle() would take it for a whole one
+    return "the card gives back something else than what was written to it";
+}
+
+const char *card_switch(const char *name)
+{
+    awake stay;
+    char path[3][80];
+    struct entry img, old, fresh;
+    FIL f;
+    in_folder(path[0], name, ".img");
+    in_folder(path[1], name, ".old");
+    in_folder(path[2], name, ".new");
+    if (!works || !card_ok(f_open(&f, path[1], FA_WRITE | FA_CREATE_ALWAYS)) || !card_ok(f_close(&f))) return no_answer;       // the one before the last one goes
+    if (!entry_find(path[0], &img) || !entry_find(path[1], &old) || !entry_find(path[2], &fresh) || !fresh.first || !fresh.size) return no_answer;
+    if (!entry_point(&old, img.first, img.size)) return no_answer;
+    if (!entry_point(&img, fresh.first, fresh.size)) return no_answer;             // here it happens
+    return name_drop(path[2], &fresh) ? NULL : no_answer;
+}
+
+void card_rest(void)
+{
+    if (works) ff_mutex_take(files.ldrv);
+    works = false;
 }

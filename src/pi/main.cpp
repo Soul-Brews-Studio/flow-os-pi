@@ -25,7 +25,12 @@
 
 struct settings settings;
 
-uint64_t clock_us(void) { return CTimer::GetClockTicks64(); }
+uint64_t clock_us(void)                                        // in two parts: all of it times a million is too large a number after some days
+{
+    uint64_t count, rate;
+    asm volatile("isb; mrs %0, cntpct_el0; mrs %1, cntfrq_el0" : "=r"(count), "=r"(rate));
+    return count / rate * 1000000 + count % rate * 1000000 / rate;
+}
 static uint64_t begin;                                         // the clock goes on when the system starts again
 uint32_t now(void) { return (uint32_t)((clock_us() - begin) / 1000); }
 uint32_t ago(uint32_t when) { uint32_t ms = now() - when; return ms > UINT32_MAX - 1000 ? 0 : ms; }
@@ -91,8 +96,27 @@ public:
 // ---- the temperature. From 80 degrees on the firmware slows the processor down by itself, in small steps
 
 static int degrees, mhz;
+static volatile unsigned weak, hot;                            // how often it was held back
 int temperature(void) { return degrees; }
 int clock_mhz(void) { return mhz; }
+
+// One question to the firmware at a time, whoever asks: core 1 turns the pages while core 0 starts USB and the network, or wants to know how warm it is. The
+// linker leads all calls from other files to here (--wrap in the Makefile), those inside of Circle, too. Some answers take until the monitor begins a turn
+static CSpinLock one_question(TASK_LEVEL);
+extern "C" {
+boolean __real__ZN16CBcmPropertyTags7GetTagsEPvj(CBcmPropertyTags *, void *, unsigned);
+boolean __wrap__ZN16CBcmPropertyTags7GetTagsEPvj(CBcmPropertyTags *firmware, void *tags, unsigned size)
+{
+    alone me(one_question);
+    return __real__ZN16CBcmPropertyTags7GetTagsEPvj(firmware, tags, size);
+}
+boolean __real__ZN16CBcmPropertyTags6GetTagEjPvjj(CBcmPropertyTags *, u32, void *, unsigned, unsigned);
+boolean __wrap__ZN16CBcmPropertyTags6GetTagEjPvjj(CBcmPropertyTags *firmware, u32 what, void *tag, unsigned size, unsigned asked)
+{
+    alone me(one_question);
+    return __real__ZN16CBcmPropertyTags6GetTagEjPvjj(firmware, what, tag, size, asked);
+}
+}
 
 // The firmware also slows it down when the power supply is too weak. Nothing else tells that to anybody
 static void ask_speed(void)
@@ -110,6 +134,14 @@ static void ask_speed(void)
     if (why & ~told & 1) say("power: too little voltage. The processor gets slower, and the picture coarser. It needs a power supply with %s", BOARD_POWER);
     if (why & ~told & 2) say("processor: %d degrees are too hot, it runs with %d MHz now. It needs a heat sink or a small fan", degrees, mhz);
     told |= why;                                               // once is enough
+    if (why & 1) weak = weak + 1;
+    if (why & 2) hot = hot + 1;
+}
+
+struct processor processor(bool ask)
+{
+    if (ask) degrees = (int)CCPUThrottle::Get()->GetTemperature(), ask_speed();
+    return { mhz, degrees, weak, hot };
 }
 
 class Watch : public CTask
@@ -146,6 +178,7 @@ int main(void)
     shell_start(&serial);
     say(SYSTEM " on a %s, %u MB, version " VERSION, CMachineInfo::Get()->GetMachineName(), (unsigned)(CMemorySystem::Get()->GetMemSize() >> 20));
 
+    update_start();
     size_t n = 0;
     char *file = card_start() ? card_read("flow.txt", &n) : NULL;
     settings_read(&settings, file, n);
@@ -157,6 +190,8 @@ int main(void)
     options.SetUSBFullSpeed();                                 // no hub has to translate then, which a microphone would not survive here
 #endif
 
+    loops_start();
+    let_others(100);                                           // the serial port says all of this. If the Pi hangs where it asks the monitor, these are the last lines
     if (screen_open(settings.width, settings.height)) {
         shell_start(NULL);
         cores_start();

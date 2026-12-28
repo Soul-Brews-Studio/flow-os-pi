@@ -16,7 +16,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: build-${{ github.ref }}
+  group: build-${{ github.ref }}-${{ inputs.prove }}
   cancel-in-progress: true
 jobs:
   build:
@@ -25,7 +25,8 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: The tool box, with a compiler and QEMU
-        run: ./build tools
+        # Many share the addresses of GitHub's machines, so a server that has heard from them too often may say no for some minutes
+        run: for wait in 60 300 600 0; do ./build tools && break; [ $wait != 0 ] || exit 1; sleep $wait; done
       - name: Circle, both systems, and the card
         run: ./build
       - name: The parts, under sanitizers, and five seconds of random input for each

@@ -91,10 +91,10 @@ class Usb:
                     raise RuntimeError(f"no {name}") from None
                 time.sleep(0.01)
 
-    def qmp(self, command, **arguments):
+    def qmp(self, command, **arguments):                       # news can come before the greeting, if it is said while we connect
         self.visitor.write(json.dumps({"execute": command, "arguments": arguments}) + "\n")
         self.visitor.flush()
-        while "event" in (answer := json.loads(self.visitor.readline())):
+        while not {"return", "error"} & set(answer := json.loads(self.visitor.readline())):
             pass
         if "error" in answer:
             raise ValueError(answer["error"]["desc"])

@@ -1,6 +1,7 @@
 // The picture. Core 1 leads: it listens, decides how everything looks, hands out the work and shows the page. Cores 2 and 3 help, but as
 // long as there is a phrase to write down, core 3 does that.
 #include "pi.h"
+#include "../core/pace.h"
 #include <circle/memory.h>
 #include <circle/multicore.h>
 #include <circle/synchronize.h>
@@ -17,19 +18,36 @@ CSpinLock console_lock(IRQ_LEVEL);
 static struct flow *flow;
 static volatile bool stop;                                     // for good: something is broken
 
+static void (*volatile way_out)(void);                         // see cores_leave()
+
+[[noreturn]] static void never_again(void)
+{
+    for (;;) {
+        if (way_out) way_out();
+        asm volatile("wfi");
+    }
+}
+
 // ---- work for several cores
 
 // The next piece (bits 0-15), how many there are (16-31), of which step (32-39), and a number that comes again after a day at the earliest (40-63).
 // It changes only as a whole: a core that comes late finds that the work is done, and never does a piece of the wrong step.
 static uint64_t ticket;
 static int done;
+static volatile unsigned hands = CORES;                        // cores from this number on do not help. Only "bench" changes it, between two steps
+
+static bool idle(uint64_t t) { return (t & 0xffff) >= (t >> 16 & 0xffff) || CMultiCoreSupport::ThisCore() >= hands; }
 
 static bool help(void)                                         // does one piece; false: there is none
 {
     uint64_t t = __atomic_load_n(&ticket, __ATOMIC_ACQUIRE);
-    if ((t & 0xffff) >= (t >> 16 & 0xffff)) return false;
+    if (idle(t)) return false;
     if (__atomic_compare_exchange_n(&ticket, &t, t + 1, false, __ATOMIC_ACQ_REL, __ATOMIC_RELAXED)) {
+        const uint64_t start = clock_us();
+        pmu_from();
         flow_piece(flow, (int)(t >> 32 & 0xff), (int)(t & 0xffff));
+        pmu_to((int)(t >> 32 & 0xff));
+        times_draw((int)(t >> 32 & 0xff), (uint32_t)(clock_us() - start));
         __atomic_add_fetch(&done, 1, __ATOMIC_RELEASE);
     }
     return true;
@@ -39,12 +57,17 @@ static void together(int step)
 {
     static uint64_t number;
     int pieces = flow_pieces(flow, step);
+    const uint64_t start = clock_us();
     __atomic_store_n(&done, 0, __ATOMIC_RELAXED);
     __atomic_store_n(&ticket, ++number << 40 | (uint64_t)step << 32 | (uint64_t)pieces << 16, __ATOMIC_RELEASE);
     asm volatile("dsb ish");
-    for (unsigned core = 2; core < CORES && pieces > 1; core++) CMultiCoreSupport::SendIPI(core, IPI_USER);
+    for (unsigned core = 2; core < hands && pieces > 1; core++) CMultiCoreSupport::SendIPI(core, IPI_USER);
     while (!stop && help()) { }
-    while (__atomic_load_n(&done, __ATOMIC_ACQUIRE) < pieces) asm volatile("yield");   // after a stop: for ever
+    while (__atomic_load_n(&done, __ATOMIC_ACQUIRE) < pieces) {
+        if (stop) never_again();
+        asm volatile("yield");
+    }
+    times_step(step, (uint32_t)(clock_us() - start));
 }
 
 // ---- speech to text
@@ -53,6 +76,9 @@ static void together(int step)
 // picture. So neither the picture nor the text has to wait for the other one, however long they take
 enum { WRITER = 3 };
 static uint64_t rest;                                          // until then no picture needs cores 1 and 2 (clock_us)
+static bool needed;                                            // a picture is in work that counts on core 3: it goes to the text only between two of them
+
+static bool may_write(void) { return speech_thinks() && !__atomic_load_n(&needed, __ATOMIC_ACQUIRE); }                 // core 3
 
 void cores_call(void)                                          // a phrase has come. The next picture, which calls them as well, may be late
 {
@@ -60,25 +86,84 @@ void cores_call(void)                                          // a phrase has c
     for (unsigned core = 1; core < CORES && screen.w; core++) CMultiCoreSupport::SendIPI(core, IPI_USER);
 }
 
+// How long a piece of speech takes on this board: soon longer after a long one, and slowly shorter again. One that somebody interrupted does not say much
+static uint32_t piece = SPEECH_PIECE;
+
+static bool spare(void)                                        // time for one before the next picture needs this core
+{
+    return speech_thinks() && clock_us() + __atomic_load_n(&piece, __ATOMIC_RELAXED) <= __atomic_load_n(&rest, __ATOMIC_ACQUIRE);
+}
+
+static bool think(bool writer)                                 // false: there is nothing to do, or no time
+{
+    if (stop || !(writer ? may_write() : spare())) return false;
+    const uint64_t start = clock_us();
+    if (!speech_piece()) {
+        asm volatile("yield");                                 // the others have the last pieces of a step, and another one comes soon
+        return true;
+    }
+    const uint32_t took = least((uint32_t)(clock_us() - start), 4 * SPEECH_PIECE), usual = __atomic_load_n(&piece, __ATOMIC_RELAXED);
+    __atomic_store_n(&piece, took > usual ? usual + (took - usual + 3) / 4 : usual - (usual - took) / 64, __ATOMIC_RELAXED);
+    return true;
+}
+
 static void wait_for_work(bool writer)                         // until somebody calls. If that is just now it is not lost: "wfi" sees it
 {
     asm volatile("msr DAIFSet, #2");
     uint64_t t = __atomic_load_n(&ticket, __ATOMIC_ACQUIRE);
-    if ((t & 0xffff) >= (t >> 16 & 0xffff) && !(writer && speech_thinks())) asm volatile("dsb sy; wfi");
+    if (idle(t) && !(writer ? may_write() : spare())) asm volatile("dsb sy; wfi");
     asm volatile("msr DAIFClr, #2; isb");
 }
 
-static bool think(bool always)                                 // false: there is nothing to do, or no time
+static void free_until(uint64_t until)                         // no picture needs cores 1 and 2. Whoever writes down a phrase gets their help
 {
-    if (stop || !speech_thinks()) return false;
-    if (!always && clock_us() + SPEECH_PIECE > __atomic_load_n(&rest, __ATOMIC_ACQUIRE)) return false;
-    if (!speech_piece()) asm volatile("yield");                // the others have the last pieces of a step, and another one comes soon
+    __atomic_store_n(&rest, until, __ATOMIC_RELEASE);
+    if (speech_thinks()) {
+        asm volatile("dsb ish");
+        for (unsigned core = 2; core <= WRITER; core++) CMultiCoreSupport::SendIPI(core, IPI_USER);
+    }
+}
+
+static void pause(uint64_t until)                              // of core 1, and of core 2 as well
+{
+    free_until(until);
+    while (clock_us() < until && !stop)
+        if (!think(false)) sleep_until(until);
+}
+
+// ---- for "bench": core 1 does something else between two pictures
+
+static cores_errand *errand;
+
+bool cores_asked(void) { return __atomic_load_n(&errand, __ATOMIC_ACQUIRE); }
+
+bool cores_ask(cores_errand *what)
+{
+    if (!screen.w || cores_asked()) return false;
+    __atomic_store_n(&errand, what, __ATOMIC_RELEASE);
     return true;
 }
 
-[[noreturn]] static void never_again(void)
+void cores_step(int step, int cores)
 {
-    for (;;) asm volatile("wfi");
+    hands = 1 + (unsigned)cores;
+    together(step);
+    hands = CORES;
+}
+
+bool cores_write(void)
+{
+    if (stop) never_again();                                   // whoever has asked for this errand may never get a turn again to end it
+    __atomic_store_n(&rest, UINT64_MAX, __ATOMIC_RELEASE);     // no picture needs core 2
+    return think(true);
+}
+
+static bool run_errand(int page)
+{
+    if (!cores_asked()) return false;
+    errand(flow, screen_page(page));
+    __atomic_store_n(&errand, (cores_errand *)NULL, __ATOMIC_RELEASE);
+    return true;
 }
 
 // ---- text over the picture
@@ -91,6 +176,7 @@ static struct front {                                          // stays as it is
     struct page page;
     const struct said *said;                                   // what was said
     int strength;
+    int bar;                                                   // the left side of a white bar, for tests. -1: there is none
 } front;
 
 enum { ICE = 0x9ee6ff, MINT = 0x6bffcc, GOLD = 0xffd257, WARM = 0xf4ecd8, FADED = 0x8fa9c8 };              // the first two: flowengine
@@ -146,6 +232,10 @@ static void over(void *, uint32_t *rows, size_t pitch, int width, int y0, int y1
             letters_draw(rows, pitch, width, y0, y1, small, 22, screen.h - 20 - small->h, front.bottom, MINT, 255);
         }
     }
+    for (int y = y0; y < y1 && front.bar >= 0; y++) {
+        uint32_t *row = (uint32_t *)((char *)rows + (size_t)(y - y0) * pitch);
+        for (int x = front.bar; x < front.bar + width / 64; x++) row[x] = 0xffffff;
+    }
     if (front.pointer) dot(rows, pitch, width, y0, y1, front.x, front.y);
 }
 
@@ -177,22 +267,14 @@ static void prepare(const struct sound_frame *s, const struct mic *m)      // be
     }
 }
 
-// ---- how many of the soft parts get calculated
+// ---- how many pictures a second, and how fine they are
 
-// A picture has to be ready in time. A finer one costs little more, so it is taken as soon as it would fit. If it does not, the next try
-// is half a minute later, then a whole one, and so on. Nobody sees such a change: more than that moves in 1/60 s. Finer than 4 looks no
-// better, and coarser than 8 would be no faster.
-static int choose(int cell, float ms, float budget)
-{
-    static int wait, pause = 15;                               // seconds
-    if (wait) wait--;
-    if (ms > budget && cell < 8) {
-        if (pause < 1800) pause *= 2;
-        wait = pause;
-        return cell * 2;
-    }
-    return cell > 4 && !wait && ms * 1.25f < budget ? cell / 2 : cell;
-}
+// Each picture stays on the monitor for the same number of its turns: a steady 30 a second looks better than 45 that change between one turn and
+// two. So a picture has to be ready in time. If three of them are not, soon one after the other, the soft parts get coarser, and then each picture
+// gets one turn more. Back again if there is time, and the first try is half a minute later, the next a whole one, and so on.
+// Nobody sees when the soft parts change: more than that moves in 1/60 s. Finer than 4 looks no better, and coarser than 8 would be no faster.
+// While core 3 writes down what was said, the two others need half as much time again. So then each picture stays longer, and that is known before it
+// is begun: no picture gets late, the text gets what is left of cores 1 and 2, and after the last word it goes on as fast as before
 
 // ---- the leader
 
@@ -209,27 +291,58 @@ static float toward(float from, float to, float up, float down)                 
     unsigned rate = 48000;
     sound_start(&sound, (float)rate);
 
-    const uint64_t wanted = 1000000 / settings.fps, period = wanted > screen.turn ? wanted : screen.turn;
-    float power = 0, budget = (float)period / 1000, sum = 0;
-    int page = 0, cell = 8, pictures = 0, timed = 0;
-    uint64_t next = clock_us(), last = next, second = next, flipped = 0;
+    const float turn = (float)(turn_time(1000) - turn_time(0)) / 1000000;              // of the monitor, in ms
+    struct pace pace;
+    pace_start(&pace, settings.fps, turn);
+    float power = 0, sum = 0, most = 0, usual[2] = { };        // most, usual: ms for a picture, lately. usual[1]: by two cores
+    bool writes = false;                                       // core 3 writes down text during this picture, from its start on
+    int slow = 1;                                              // then a picture stays for so many turns, the same for a whole phrase
+    int page = 0, pictures = 0, timed = 0;
+    int seen = 0;                                              // the page on the monitor, as far as anybody knows
+    bool refused = false;                                      // the firmware has not shown the newest one
+    uint64_t last = clock_us(), second = last;
+    uint64_t shown_at = turn_number(last), planned = shown_at; // turns: when the newest page was asked for, and when it should have been
     double seconds = 0;
-    flow_quality(flow, cell);
+    int quick = 0;                                             // so many quick answers one after the other
+    bool waits = false;                                        // the firmware answers a flip only when the page has changed
+    uint64_t changed = 0;                                      // and that was then
     flow_over(flow, over, NULL);
 
     for (;;) {
-        __atomic_store_n(&rest, next, __ATOMIC_RELEASE);
-        if (speech_thinks()) {
-            asm volatile("dsb ish");
-            CMultiCoreSupport::SendIPI(2, IPI_USER);
+        if (run_errand(page)) {                                // as if the system had just started: what it took says nothing about pictures
+            turn_look();                                       // the clock has not seen the monitor meanwhile
+            flow_over(flow, over, NULL);
+            last = second = clock_us(), shown_at = planned = turn_number(last), pictures = timed = 0, sum = 0;
+            quick = 1;                                         // the firmware is still the same, but the last change of the page is too long ago to count from
         }
-        while (clock_us() < next && !stop)
-            if (!think(false)) sleep_until(next);
+        // The page changes when a turn begins. After that there are three of them, and nobody looks any more at the one that gets drawn now
+        // Asked for a hundredth of a turn after that: nobody knows whether the firmware still takes one that comes just before it
+        const auto flip_time = [turn](uint64_t n) { return turn_time(n) + (uint64_t)(turn * 10 * (float)(1 + look.late)); };
+        // If the firmware waits, core 1 comes back from the last flip only when this turn begins. So then the picture may get ready until shortly before its
+        // end: 0.8 of a turn, as pace_late() does something about pictures that take longer
+        const uint64_t grace = waits ? (uint64_t)(turn * 800) : 0;
+        const auto plan = [&]() -> uint64_t {
+            const bool before = writes;
+            writes = speech_thinks();
+            if (writes && !before) slow = pace_writing(&pace, usual[1], usual[0], waits ? turn / 4 : 0, turn);
+            const uint64_t at = shown_at + (uint64_t)(writes ? slow : pace.turns);
+            return flip_time(at) + grace < clock_us() ? turn_number(clock_us()) + 1 : at;
+        };
+        uint64_t at = plan();
+        // Late enough that it shows the newest sound, and early enough to be ready. While somebody writes the time belongs together: then at once
+        const uint64_t needs = (uint64_t)((most * 1.25f + 2) * 1000);
+        pause(writes || flip_time(at) < needs ? 0 : flip_time(at) - needs);
+        if (!writes && speech_thinks()) at = plan();           // a phrase has come meanwhile
+        flow_quality(flow, writes ? 8 : pace.cell);            // the coarse ones take less time, and that goes to the text
+        __atomic_store_n(&needed, !writes, __ATOMIC_RELEASE);
+        times_begin_picture(writes);
         uint64_t start = clock_us();
-        next = next + period > start ? next + period : start;
-        float dt = (float)(start - last) / 1000000;
+        float dt = (float)(start - last) / 1000000;            // for the sound. The picture moves on by the time at which it will be seen
         if (dt > 0.1f) dt = 0.1f;
         last = start;
+        float step = (float)(at - planned) * turn / 1000;
+        if (step > 0.1f) step = 0.1f;
+        planned = at;
 
         struct mic m = mic();
         if (m.there && m.rate != rate) sound_start(&sound, (float)(rate = m.rate));
@@ -238,10 +351,10 @@ static float toward(float from, float to, float up, float down)                 
 
         sound_ease(&sound, &heard, dt, &shown);
         const struct sound_frame *s = look.voice ? &shown : &heard;                    // the app eases what its picture gets, flowengine does not
-        power = toward(power, look.power, dt / 0.35f, dt / 0.25f);
+        power = toward(power, look.power, step / 0.35f, step / 0.25f);
         struct flow_look l = { };
-        sound_rest(&sound, power > 0, dt, &l.rest, &l.breath);
-        seconds += look.voice ? dt * (1 - l.rest) : dt;                                // the voice box stands still while nobody speaks
+        sound_rest(&sound, power > 0, step, &l.rest, &l.breath);
+        seconds += look.voice ? step * (1 - l.rest) : step;                            // the voice box stands still while nobody speaks
         l.time = (float)fmod(seconds, FLOW_AGAIN);
         l.level = s->level;
         l.peak = s->peak;
@@ -253,31 +366,73 @@ static float toward(float from, float to, float up, float down)                 
         l.spectrum = s->spectrum;
 
         prepare(&heard, &m);
+        front.bar = look.bar ? (int)(at % 64) * (screen.w / 64) : -1;
         flow_frame(flow, &l, screen_page(page), screen.pitch);
-        for (int step = 0; step < FLOW_STEPS; step++) {
+        for (int part = 0; part < FLOW_STEPS; part++) {
             if (stop) never_again();
-            together(step);
+            together(part);
+            turn_look();
         }
         uint64_t end = clock_us();
-        // Not two in one turn of the monitor: the oldest page would still be on it, and that is the one that gets drawn next
-        while (clock_us() < flipped + period && !stop) sleep_until(flipped + period);
+        __atomic_store_n(&needed, false, __ATOMIC_RELEASE);    // pause() calls core 3, if there is a phrase
+        const float took = (float)(end - start) / 1000;
+        float &lately = usual[writes];
+        // If the text has become ready during this picture, core 3 has helped with the rest of it: that is not the time of two cores
+        if (!writes || speech_thinks()) lately += (lately && took > 2 * lately ? lately : took - lately) / (lately ? 8 : 1);
+        if (!writes) most = took > most ? took : most - (most - took) / 256;
+        const bool late = end > flip_time(at) + grace + (uint64_t)(turn * 1000 / 64);
+        if (late) at = turn_number(end) + 1;                   // not now: the monitor is in the middle of a picture
+        pause(flip_time(at));
+        // Core 1 would stand in the call until the page changes, and nobody would help with the speech. If it asks later, but before the same change, then
+        // nothing is different on the monitor, and it helps until then. Core 2 does so until the page has changed. The clock may be off, so it is so many turns
+        // after the last change as planned, and later only if that is over already
+        if (waits && !quick && speech_thinks()) {
+            const auto length = (uint64_t)(turn * 1000);
+            uint64_t change = changed + (at - shown_at) * length;
+            while (change < clock_us()) change += length;
+            pause(change - length / 4);
+            free_until(change);
+        }
         if (stop) never_again();
-        screen_flip(page);
-        flipped = clock_us();
-        page = (page + 1) % screen.pages;
+        times_picture((uint32_t)(end - start));
+        const uint64_t asked = clock_us();
+        const bool flipped = screen_flip(page);
+        const uint32_t answer = (uint32_t)(clock_us() - asked);
+        times_flip(answer);
+        // After many quick answers one that takes clearly longer than a turn, as none does that only waits for the monitor: somebody else's question was in the
+        // way, and the firmware has taken this page only now. Another one in the same turn would take its place, and the picture after that would be drawn into the
+        // page on the monitor
+        const uint64_t taken = quick > 30 && (float)answer > turn * 1030 ? asked + answer : asked;
+        if ((float)answer > turn * 500) waits = true;
+        quick = (float)answer < turn * 60 ? quick + 1 : 0;     // between them: it was asked shortly before the page changed
+        if (quick > 30) waits = false;                         // one quick answer says nothing, and to wait for a flip that is not slow does no harm
+        if (waits) changed = clock_us();
+        const uint64_t before = shown_at;
+        shown_at = turn_number(taken + (uint64_t)(turn * 100));    // the clock follows the monitor and may have gone back a little
+        const bool odd = shown_at != planned;
+        times_held((unsigned)(shown_at - before), odd);        // for the page before this one
+        if (flipped) seen = page, page = (page + 1) % screen.pages;
+        else if (refused) page = seen;                         // twice: the one that gets drawn next has to be one that somebody sees, torn or not
+        refused = !flipped;                                    // once: the same page again. The monitor does not show it, and it may still show the other two
 
-        if (!speech_thinks()) sum += (float)(end - start) / 1000, timed++;             // without core 3 it takes longer, but not for long
+        if (!writes) sum += took, timed++;
         pictures++;
+        if (late && !writes) pace_late(&pace, lately, turn);
+        // Pictures that take longer than those of the last phrase, because of another look, may be in time and leave nothing for the text. If they are
+        // not late it has to be clearer than at the start of a phrase, or those that are near the limit would change in the middle of it
+        else if (const int more = writes ? pace_writing(&pace, late ? lately : lately * 0.92f, 0, waits ? turn / 4 : 0, turn) : 0; more > slow) slow = more;
+        const bool full = end - second >= 1000000;
+        if (full) pace_second(&pace, timed ? sum / (float)timed : 0, turn);
         alone me(status_lock);
         drawn.sound = heard;
+        if (!drawn.frames) drawn.since = now();
         drawn.frames++;
-        if (end - second < 1000000) continue;
+        drawn.cell = pace.cell;
+        drawn.turns = writes ? slow : pace.turns;
+        drawn.odd += odd;
+        if (!full) continue;
         drawn.fps = (float)pictures * 1000000 / (float)(end - second);
-        if (timed) {
-            drawn.ms = sum / (float)timed;
-            cell = choose(cell, drawn.ms, budget * 0.95f);
-            if (cell != drawn.cell) flow_quality(flow, drawn.cell = cell);
-        }
+        if (timed) drawn.ms = sum / (float)timed;
         pictures = timed = 0, sum = 0, second = end;
     }
 }
@@ -317,6 +472,14 @@ void cores_start(void)
     pointer.x = screen.w / 2, pointer.y = screen.h / 2;
     static Cores cores;
     if (!cores.Initialize()) say("screen: the other processor cores do not start");
+}
+
+void cores_leave(void (*way)(void))
+{
+    way_out = way;
+    stop = true;
+    asm volatile("dsb ish; sev");
+    for (unsigned core = 1; core < CORES; core++) CMultiCoreSupport::SendIPI(core, IPI_USER);
 }
 
 // The last lines of the log, in all pages. Whatever is broken, this must not need it: no other core, no task, no question to the firmware

@@ -14,6 +14,8 @@ Copyright (c) 2026 Soul Brews Studio. This is not a product of Raspberry Pi Ltd 
 | wpa_supplicant, in the same files; ssh takes SHA-256 from it | [BSD-3-Clause](#bsd-licence-of-wpa_supplicant). Copyright (c) 2002-2022, Jouni Malinen <j@w1.fi> and contributors | https://github.com/rsta2/hostap at `966cab4a3bc958e7ff304a46d91a6172a1bfecaf` |
 | Monocypher 4.0.2, in the same files: the cryptography of ssh (X25519, Ed25519, ChaCha20, Poly1305) | BSD-2-Clause or CC0-1.0, whichever you like. We take CC0. Copyright (c) 2017-2023 Loup Vaillant, Michael Savage, Fabio Scotoni | https://monocypher.org/download/monocypher-4.0.2.tar.gz |
 | mlkem-native 2.1.0, in the same files: ML-KEM-768 for the key exchange of ssh | Apache-2.0, ISC or [MIT](#mit-licence), whichever you like. Copyright (c) The mlkem-native project authors | https://github.com/pq-code-package/mlkem-native at `v2.1.0` |
+| the lists for the 3D part of a Raspberry Pi 3, in `kernel8.img`: [src/core/v3d.c](src/core/v3d.c), used by nothing but the command `gpu` | ours, written after Broadcom's "VideoCore IV 3D Architecture Reference Guide". The order of the records, the empty store before the first tile, the place of the tile lists and some instruction words of the shader are those of asurati/x03: [BSD-2-Clause](#bsd-licence-of-x03). Copyright (c) 2021 Amol Surati. The registers and the layer message are facts that we read in Linux (`vc4_firmware_kms.c`, `vc4_regs.h`), none of its code is here | https://docs.broadcom.com/doc/12358545, https://github.com/asurati/x03 |
+| the loop in which cores 1 to 3 wait between two systems, in the same files: `leave_piece` in [src/pi/leave.S](src/pi/leave.S) | ours, after the one in Raspberry Pi's `armstub8.S`: [BSD-3-Clause](#bsd-licence-of-armstub8s). Copyright (c) 2016-2019 Raspberry Pi (Trading) Ltd., Copyright (c) 2016 Stephen Warren <swarren@wwwdotorg.org> | https://github.com/raspberrypi/tools/blob/master/armstubs/armstub8.S |
 | FatFs, in the same files: the files on the card | its own, like BSD-1-Clause | Circle's `addon/fatfs` |
 | the letters on the screen, in the same files: JetBrains Mono | SIL Open Font License 1.1 | [src/core/letters-px.c](src/core/letters-px.c), which has the whole text of it |
 | the letters of the Thai texts, in the same files: IBM Plex Sans Thai Looped and IBM Plex Sans, both SemiBold | SIL Open Font License 1.1 | [src/core/thai-font.c](src/core/thai-font.c), which has the whole text of it, made from https://github.com/IBM/plex at `8b06138d4db20ddf4436d25717e9e6fe0be7ed7f` |
@@ -127,6 +129,44 @@ DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
 THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+## BSD licence of x03
+
+Copyright (c) 2021 Amol Surati
+
+Redistribution and use in source and binary forms, with or without modification, are permitted provided that the following conditions are met:
+
+1. Redistributions of source code must retain the above copyright notice, this list of conditions and the following disclaimer.
+2. Redistributions in binary form must reproduce the above copyright notice, this list of conditions and the following disclaimer in the documentation
+   and/or other materials provided with the distribution.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE
+LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS
+OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
+LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH
+DAMAGE.
+
+## BSD licence of armstub8.S
+
+Copyright (c) 2016-2019 Raspberry Pi (Trading) Ltd.
+Copyright (c) 2016 Stephen Warren <swarren@wwwdotorg.org>
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without modification, are permitted provided that the following conditions are met:
+
+- Redistributions of source code must retain the above copyright notice, this list of conditions and the following disclaimer.
+- Redistributions in binary form must reproduce the above copyright notice, this list of conditions and the following disclaimer in the documentation
+  and/or other materials provided with the distribution.
+- Neither the name of the copyright holder nor the names of its contributors may be used to endorse or promote products derived from this software
+  without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE
+LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS
+OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
+LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH
+DAMAGE.
 
 ## Licence of LLVM
 

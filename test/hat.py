@@ -174,6 +174,7 @@ def both(p, versions=(1, 2), parts=PARTS, long=False):
         r = p.within(30, lambda: (s := p.pi.state())["hat"]["there"] and s["mic"]["there"] and not s["mic"]["hat"])     # USB of a 3 A+: 4 s
         name = p.pi.state()["hat"]["name"]
         p.check(name == NAMES[version] and bool(r[0]), f"\"{name}\" is found, and the USB microphone comes first")
+        time.sleep(2)                                          # as with a hand: it has worked for a while
         p.pi.qmp("device_del", id="mic")
         took = listens(p)
         p.check(took is not None, f"without that one the HAT listens after {took} s")
