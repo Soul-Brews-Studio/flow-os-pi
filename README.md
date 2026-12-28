@@ -23,6 +23,7 @@ No Pi at hand? [The same system runs in your browser](https://soul-brews-studio.
 | Wi-Fi | 2.4 GHz, WPA2 or open, on a Pi 4 at the same time as the cable. We tried it with a model of the chip that is not part of this repository: **in the emulator here nothing answers where the chip would be** |
 | USB | keyboard, mouse, tablet, hubs, touch screens |
 | Shell | at the serial port, on the screen with F1, and from another computer with ssh |
+| Update | a new version over the network, without taking the card out: [SSH.md](SSH.md#a-new-system-without-taking-the-card-out) |
 
 ## Try it without a Pi
 
@@ -96,7 +97,7 @@ On a computer in the same network `tools/measure.py ADDRESS` asks the Pi for ten
 
 - The page of the Pi (`http://ADDRESS/`) shows levels, names and the log, never sound or what was said. Nothing can be changed there.
 - What the microphone hears stays in the Pi, unless you write a computer into `flow.txt` that gets the phrases (`send_to`). They go there without encryption.
-- ssh is off until `flow.txt` has the key of somebody who may come in: [SSH.md](SSH.md).
+- ssh is off until `flow.txt` has the key of somebody who may come in: [SSH.md](SSH.md). A new system over the network needs a line of its own, `update_key`.
 - Whoever has the SD card can read the Wi-Fi password on it.
 
 Keep the Pi in a network that you trust, and open no way to it from the internet. This is a small system that nobody from outside has examined.

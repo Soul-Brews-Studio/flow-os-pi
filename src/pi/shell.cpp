@@ -385,6 +385,9 @@ static const struct command { const char *name, *words, *what; void (*run)(Shell
     { "bench", "flow|ears FILE", "the same work again and again, to compare versions", bench },
     { "pmu", "[off]", "counts inside of the processor from now on; again: shows it", pmu },
     { "bar", "on [LATE]|off", "a white bar that moves by the same step in each turn of the monitor, to film it", set_bar },
+    { "try", "SHA256", "starts the kernel that comes along with this, over ssh with the key of update_key. The card stays as it is", update_try },
+    { "keep", "", "writes the system that was started with \"try\" onto the card", update_keep },
+    { "back", "", "the one before it again, from the next start on", update_back },
 };
 
 static void help(Shell *s, char **)
@@ -404,7 +407,7 @@ int Shell::run(void)
     }
     if (!*word[0]) return 0;
     for (const struct command &c : commands)
-        if (!strcmp(word[0], c.name)) return c.run(this, word), 0;
+        if (!strcmp(word[0], c.name)) return failed = 0, c.run(this, word), failed;
     print("%s? \"help\" lists what there is\n", word[0]);
     return 127;
 }

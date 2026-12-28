@@ -480,6 +480,7 @@ static void take_request(struct ssh *s, struct reader r)       // section 6
                 s->command[line.n] = 0;
                 good = strlen(s->command) == line.n;
                 if (good) s->wants = SSH_COMMAND;
+                s->input = good && s->takes && !strncmp(s->command, s->takes, strlen(s->takes));
             }
         }
     }
@@ -493,7 +494,7 @@ static void take_data(struct ssh *s, struct piece data, bool wanted)
 {
     if (data.n > s->window_in) return over(s, PROTOCOL_ERROR, "more input than there is room for");
     s->window_in -= (uint32_t)data.n;
-    if (!wanted || s->ended || s->wants == SSH_COMMAND) {      // nobody will read it
+    if (!wanted || s->ended || (s->wants == SSH_COMMAND && !s->input)) {      // nobody will read it
         s->eaten += (uint32_t)data.n;
         return;
     }

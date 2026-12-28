@@ -155,6 +155,7 @@ int main(void)
     shell_start(&serial);
     say(SYSTEM " on a %s, %u MB, version " VERSION, CMachineInfo::Get()->GetMachineName(), (unsigned)(CMemorySystem::Get()->GetMemSize() >> 20));
 
+    update_start();
     size_t n = 0;
     char *file = card_start() ? card_read("flow.txt", &n) : NULL;
     settings_read(&settings, file, n);

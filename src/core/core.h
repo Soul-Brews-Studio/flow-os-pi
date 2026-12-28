@@ -18,7 +18,7 @@ int text_list(char *to, size_t size, const char *fmt, va_list a);
 
 // ---- settings.c: flow.txt on the SD card
 struct recipient { char name[16], host[64], path[100]; int port; };             // a computer that writes down what we send it. No name: none
-struct ssh_key { char name[32]; uint8_t key[32]; };            // whoever has the other half of it may come in
+struct ssh_key { char name[32]; uint8_t key[32]; bool update; };                // whoever has the other half of it may come in. update: and bring a new system
 #define SSH_KEY_HEAD "\0\0\0\x0bssh-ed25519\0\0\0 "              // what stands before the 32 bytes of such a key, with a length before each part: RFC 8709 section 4
 struct settings {
     char wifi_name[33], wifi_password[65], wifi_country[3];    // no name: Wi-Fi stays off
@@ -30,7 +30,7 @@ struct settings {
     enum { MICROPHONE_AUTO, MICROPHONE_USB, MICROPHONE_HAT } microphone;       // auto: one in a USB socket, else the one on the pins
     bool speech;                                               // write down what is said, if the card has a model for it
     struct recipient send_to[3];                               // these get every phrase, too
-    struct ssh_key ssh_key[4];
+    struct ssh_key ssh_key[4 + 1];                             // the last one: for update_key
     int ssh_keys;                                              // so many of them. 0: no ssh
     char error[120];                                           // the first thing that is wrong in the file, in words. "": nothing
 };

@@ -1,7 +1,7 @@
 // The shell for other computers: ssh, at port 22 of both networks. What ssh is made of stands in ../core/ssh.c. Here are the network, the key
 // of this Pi, and everything that needs a clock: who has to go, and when.
 //
-// Without a line ssh_key in flow.txt none of this starts, and nothing listens at port 22.
+// Without a line ssh_key or update_key in flow.txt none of this starts, and nothing listens at port 22.
 #include "shell.h"
 #include "../core/ssh.h"
 #include <circle/bcm2711.h>
@@ -123,6 +123,7 @@ public:
     {
         socket->SetOptionSendTimeout(PATIENCE * 1000);
         ssh_start(&c, &host, settings.ssh_key, settings.ssh_keys, ssh_random);
+        c.takes = "try ";
     }
     void Run(void) override;
     bool inside(void) const { return c.state == ssh::SSH_INSIDE; }
@@ -135,6 +136,8 @@ public:
 
     bool gone(void) override { return turn(), ended(); }
     bool leave(void) override { return over = true; }
+    bool updates(void) override { return c.key >= 0 && settings.ssh_key[c.key].update; }
+    int input(char *to, int max) override { return turn(), c.wants == ssh::SSH_COMMAND ? ssh_typed(&c, to, max) : -1; }            // else it is what somebody types
     void goodbye(void) override { linger(0), delete socket, socket = NULL, lost = true; }         // after it nobody closes it any more
 
 protected:

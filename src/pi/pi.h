@@ -68,6 +68,14 @@ bool card_write(const char *name, const void *from, size_t n);  // all of it or,
 bool card_works(void);
 void card_size(unsigned *mb, unsigned *free_mb);
 bool card_ok(int result);                                      // of FatFs. false: the card did not answer
+// A new one instead of a file that the Pi needs for its start. card_new: writes NAME.new, reads it back and compares. card_switch: NAME.new becomes
+// NAME.img, and that becomes NAME.old. card_settle: puts in order what a power cut has left in the middle of it, and then
+// there is no NAME.new. NULL: well, or what went wrong
+const char *card_new(const char *name, const char *from, size_t n);
+const char *card_switch(const char *name);
+const char *card_settle(const char *name);
+bool card_rename(const char *from, const char *to);
+void card_rest(void);                                          // nobody gets anything from it any more, until the Pi starts again
 
 // ---- screen.cpp
 
@@ -86,7 +94,8 @@ struct look { bool voice, outward, words, console, power, bar; int late; };     
 extern volatile struct look look;
 extern struct pointer pointer;                                 // written by usb.cpp
 extern volatile uint32_t pointer_seen;                         // when it moved, in ms
-struct drawn { float fps, ms; int cell; unsigned frames; struct sound_frame sound; int turns; unsigned odd; };   // turns: of the monitor, for each picture. odd: so many came at another one
+struct drawn { float fps, ms; int cell; unsigned frames; struct sound_frame sound; int turns; unsigned odd; uint32_t since; };
+// turns: of the monitor, for each picture. odd: so many came at another one. since: the first picture (now())
 struct drawn picture(void);                                    // how it goes
 void picture_status(const char *line);                         // the second line of text
 void cores_start(void);
@@ -97,6 +106,7 @@ bool cores_asked(void);                                        // it is not done
 void cores_step(int step, int cores);                          // for an errand: a step of a picture, on so many cores
 bool cores_write(void);                                        // and this: writes down speech together with all others. false: just now there is none
 void cores_panic(void);                                        // the last lines of the log instead of the picture; then nothing more
+void cores_leave(void (*way)(void));                           // cores 1 to 3 stop drawing, and each goes this way, from which nobody comes back. Again if one does not hear
 extern struct console console;                                 // the shell on the screen
 extern struct editor typed;
 extern CSpinLock console_lock;                                 // for both
@@ -223,3 +233,8 @@ void loops_start(void);                                        // finds out whic
 void loops_take(int way);                                      // 0: all as always. 1: all for a Cortex-A53. -1: what was faster
 const struct race *loops_race(int n);                          // NULL: there are no more
 int loops_way(int n);                                          // which one of the two runs now
+
+// ---- update.cpp: a new system from another computer, first only into the memory and then onto the card
+
+void update_start(void);                                       // was this one started that way?
+void update_state(bool *tried, bool *kept);

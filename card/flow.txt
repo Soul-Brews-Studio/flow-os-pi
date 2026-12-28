@@ -45,3 +45,7 @@ send_to =
 # ssh_key = ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI... name@laptop
 # Then: ssh ADDRESS. Up to four lines like this. Whoever has one of these keys can do everything here, also read what was said.
 ssh_key =
+
+# Who may also give this Pi a new system from another computer (tools/update.sh does it). One line with a key as above; it opens the shell, too.
+# Without a key nobody can.
+update_key =

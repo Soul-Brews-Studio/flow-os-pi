@@ -166,18 +166,26 @@ static bool base64(struct words w, uint8_t *to, size_t n)      // exactly so man
     return true;
 }
 
-static const char *ssh_key(struct words w, struct settings *s) // ssh-ed25519 AAAA... NAME, as it stands in a file .pub
+static const char *ssh_key(struct words w, struct settings *s, bool update)        // ssh-ed25519 AAAA... NAME, as it stands in a file .pub
 {
     static const char kind[] = SSH_KEY_HEAD;                   // the digits say it once more
-    enum { HEAD = sizeof kind - 1, MOST = sizeof s->ssh_key / sizeof *s->ssh_key };
+    enum { HEAD = sizeof kind - 1, MOST = sizeof s->ssh_key / sizeof *s->ssh_key - 1 };
     if (!w.n) return NULL;                                     // empty: nobody
     uint8_t all[HEAD + 32];
     if (*w.at == '-') return "is the secret half of a key. Here goes the line in the file .ssh/id_ed25519.pub";
     if (!is(until(&w, " \t"), "ssh-ed25519")) return "needs a key that begins with ssh-ed25519. \"ssh-keygen -t ed25519\" makes one";
     w = trimmed(w.at, w.n);
     if (!base64(until(&w, " \t"), all, sizeof all) || memcmp(all, kind, HEAD)) return "is broken. It has to be the whole line of the file .ssh/id_ed25519.pub";
-    if (s->ssh_keys == MOST) return "is one too many: there is room for 4";
+    int same = 0;                                              // of this kind
+    for (int i = 0; i < s->ssh_keys; i++) {
+        struct ssh_key *k = &s->ssh_key[i];
+        if (!memcmp(k->key, all + HEAD, sizeof k->key) && k->update != update) return k->update = true, NULL;      // one key for both
+        same += k->update == update;
+    }
+    if (update && same) return "is one too many: there is room for 1";
+    if (same == MOST) return "is one too many: there is room for 4";
     struct ssh_key *k = &s->ssh_key[s->ssh_keys++];
+    k->update = update;
     memcpy(k->key, all + HEAD, sizeof k->key);
     w = trimmed(w.at, w.n);
     if (w.n) text(k->name, sizeof k->name, "%.*s", (int)(w.n < sizeof k->name ? w.n : sizeof k->name - 1), w.at);
@@ -232,7 +240,8 @@ static const char *line(struct settings *s, struct words w)
     if (is(key, "microphone")) return microphone(value, s) ? NULL : "is \"auto\", \"usb\" or \"hat\"";
     if (is(key, "speech")) return choice(value, "off", "on", &s->speech) ? NULL : "is \"on\" or \"off\"";
     if (is(key, "send_to")) return send_to(value, s);
-    if (is(key, "ssh_key")) return ssh_key(value, s);
+    if (is(key, "ssh_key")) return ssh_key(value, s, false);
+    if (is(key, "update_key")) return ssh_key(value, s, true);
     return "sets something that this system does not know";
 }
 
@@ -297,7 +306,7 @@ void settings_read(struct settings *s, const char *file, size_t n)
 // error, or belongs to another file
 static size_t shown(const char *line, size_t at, size_t end, size_t n, bool sentence)             // at, end: where the name of this setting is
 {
-    static const char *const fine[] = { "wifi_name", "wifi_country", "keyboard", "ssh_key" };
+    static const char *const fine[] = { "wifi_name", "wifi_country", "keyboard", "ssh_key", "update_key" };
     static const char *const signs[] = { "wifi", "wi-fi", "wlan", "pas", "pw", "psk", "key", "token", "secret",
                                          "\xe0\xb8\xa3\xe0\xb8\xab\xe0\xb8\xb1\xe0\xb8\xaa" };
     while (at < end && ((unsigned char)line[at] <= ' ' || line[at] == '#' || line[at] == '-' || find("\xef\xbb\xbf", line[at], 3))) at++;

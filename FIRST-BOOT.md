@@ -65,6 +65,9 @@ A rainbow, but no line `flow-os-pi on a Raspberry Pi ..., ... MB, version ...` o
    tried in the emulator. `ssh ADDRESS log` from another computer, over cable and Wi-Fi: how long does it take? In the emulator it is about half a
    second. Then `ssh ADDRESS`, and speak a sentence while you type: does the orb go on as before? After `reboot` your computer must not complain that
    the Pi has another key.
+    **A new system over ssh,** with a line `update_key` in `flow.txt`: `TRY=1 tools/update.sh ADDRESS` starts it from the memory. Does the picture come back, and do
+    microphone, Wi-Fi and USB work as before? Then switch the power off and on: the old one must be there again. Without `TRY=1` the new one stays. So far
+    only the emulator has shown that everything is found again without the power going off.
 10. **The monitor switched on after the Pi**, and another one, for example with 4K. If the picture is only 640x480, set `hdmi_group` and `hdmi_mode`
     in `config.txt`.
 11. **`reboot`, and power off and on, 5 times each** with everything plugged in. Is everything found each time? Then `crash`: the monitor must show

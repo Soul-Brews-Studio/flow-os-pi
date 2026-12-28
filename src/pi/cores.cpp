@@ -17,6 +17,16 @@ CSpinLock console_lock(IRQ_LEVEL);
 static struct flow *flow;
 static volatile bool stop;                                     // for good: something is broken
 
+static void (*volatile way_out)(void);                         // see cores_leave()
+
+[[noreturn]] static void never_again(void)
+{
+    for (;;) {
+        if (way_out) way_out();
+        asm volatile("wfi");
+    }
+}
+
 // ---- work for several cores
 
 // The next piece (bits 0-15), how many there are (16-31), of which step (32-39), and a number that comes again after a day at the earliest (40-63).
@@ -52,7 +62,10 @@ static void together(int step)
     asm volatile("dsb ish");
     for (unsigned core = 2; core < hands && pieces > 1; core++) CMultiCoreSupport::SendIPI(core, IPI_USER);
     while (!stop && help()) { }
-    while (__atomic_load_n(&done, __ATOMIC_ACQUIRE) < pieces) asm volatile("yield");   // after a stop: for ever
+    while (__atomic_load_n(&done, __ATOMIC_ACQUIRE) < pieces) {
+        if (stop) never_again();
+        asm volatile("yield");
+    }
     times_step(step, (uint32_t)(clock_us() - start));
 }
 
@@ -107,11 +120,6 @@ static void pause(uint64_t until)                              // of core 1, and
     }
     while (clock_us() < until && !stop)
         if (!think(false)) sleep_until(until);
-}
-
-[[noreturn]] static void never_again(void)
-{
-    for (;;) asm volatile("wfi");
 }
 
 // ---- for "bench": core 1 does something else between two pictures
@@ -384,6 +392,7 @@ static float toward(float from, float to, float up, float down)                 
         flow_quality(flow, pace.cell);
         alone me(status_lock);
         drawn.sound = heard;
+        if (!drawn.frames) drawn.since = now();
         drawn.frames++;
         drawn.cell = pace.cell;
         drawn.turns = pace.turns;
@@ -430,6 +439,14 @@ void cores_start(void)
     pointer.x = screen.w / 2, pointer.y = screen.h / 2;
     static Cores cores;
     if (!cores.Initialize()) say("screen: the other processor cores do not start");
+}
+
+void cores_leave(void (*way)(void))
+{
+    way_out = way;
+    stop = true;
+    asm volatile("dsb ish; sev");
+    for (unsigned core = 1; core < CORES; core++) CMultiCoreSupport::SendIPI(core, IPI_USER);
 }
 
 // The last lines of the log, in all pages. Whatever is broken, this must not need it: no other core, no task, no question to the firmware

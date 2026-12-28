@@ -18,9 +18,24 @@ The shell and the log, from any computer in your network that has `ssh`. It is o
 The exit status is 0, or 127 if there is no such command. As long as somebody is logged in, the second line on the screen says who, unless the text is
 switched off (key H). Eight connections fit at the same time.
 
+## A new system, without taking the card out
+
+This needs a line of its own in `flow.txt`, `update_key = ssh-ed25519 AAAA... you@laptop`: whoever has that key can put any program into the Pi. Then, after
+`./build`:
+
+```sh
+tools/update.sh ADDRESS
+```
+
+The Pi first starts the new system from its memory (`try`), and nothing gets written to the card: if the new one does not answer, the power switch brings the
+old one back. When it has shown pictures for a minute, it writes itself onto the card (`keep`). The one before it stays there as `kernel8.old`, and
+`ssh ADDRESS back` takes it again. The power may go off at any moment of that: one whole system is always on the card.
+
+So far only the emulator has shown this. For the first time on a real board take `TRY=1 tools/update.sh ADDRESS`: it only tries.
+
 ## What it does not do
 
-There are no passwords, no other kinds of keys, no copying of files (scp, sftp) and no forwarding of ports. Clients need the encryption
+There are no passwords, no other kinds of keys, no copying of other files (scp, sftp) and no forwarding of ports. Clients need the encryption
 `chacha20-poly1305@openssh.com`: OpenSSH, PuTTY, dropbear and asyncssh have it, paramiko 3.5 has not.
 
 ## How safe it is
@@ -33,5 +48,6 @@ There are no passwords, no other kinds of keys, no copying of files (scp, sftp) 
 - Whoever has one of the keys in `flow.txt` can do everything in the shell that you can: read what was said, record, start the Pi again.
 - The log says who came in: the name that stands behind the key in `flow.txt`, and the address. Everybody in the network can read it at `/log`. You can change
   that name to any other one. The log has only letters from a to z: others show as `?`, and a name with none of them as `key 1`.
+- Whoever has the key of `update_key` can replace the whole system. Without that line nobody can, also not with an ordinary key.
 - Whoever has the SD card can read the Pi's own key in `ssh.key`: with that one another computer could pretend to be this Pi. The shell and the page do not
   show it. To get a new key, delete that file.

@@ -118,8 +118,11 @@ int state(char *to, size_t size)
         if (i) add(&j, ",");
         quoted(&j, devices[i]);
     }
+    bool tried, kept;
+    update_state(&tried, &kept);
+    add(&j, "],\"update\":{\"tried\":%s,\"kept\":%s}", yes(tried), yes(kept));
     const struct processor chip = processor();
-    add(&j, "],\"processor\":{\"mhz\":%d,\"weak\":%u,\"hot\":%u},\"monitor\":{\"turn\":%.3f,\"wanted\":%d}", chip.mhz, chip.weak, chip.hot, screen.turn / 1000.,
+    add(&j, ",\"processor\":{\"mhz\":%d,\"weak\":%u,\"hot\":%u},\"monitor\":{\"turn\":%.3f,\"wanted\":%d}", chip.mhz, chip.weak, chip.hot, screen.turn / 1000.,
         settings.fps);
     add_times(&j);
     add(&j, "}");
