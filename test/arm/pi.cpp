@@ -170,7 +170,8 @@ bool CBcmPropertyTags::GetTags(void *what, unsigned)
 static void plug(double hz, bool lines)
 {
     turn = 1e6 / hz, has_lines = lines;
-    played_io = lines ? (uintptr_t)registers - 0x400058 : 0x80000000;              // there is nothing
+    static bool found;                                         // after that no counter means one that stands still: screen.cpp keeps what the last one has said
+    found |= lines, played_io = found ? (uintptr_t)registers - 0x400058 : 0x80000000;                  // there is nothing
     leads = false;
     screen_open(1280, 720);
 }
@@ -368,7 +369,7 @@ static void refusals(void)                                     // a firmware tha
     bad = 0, wait(1e6), watch(10);
     check(held[1] > 550, "and when it is there again: %ld pictures in 10 s, one for each turn", held[1]);
     for (int i = 0; i < 2; i++) {
-        call = i ? -20 : 50, wait(2e6);
+        plug(60, false), call = i ? -20 : 50, lead_again(), wait(2e6);
         no_each = 50, torn = 0, watch(20), no_each = 0;
         check(!torn && pictures() > 1150, "a firmware that answers %s and says no to one page of 50: %ld other pictures in 20 s, and %ld parts of them were drawn into the page on the monitor",
               i ? "when the page has changed" : "at once", pictures(), torn);
