@@ -330,6 +330,9 @@ static void slow_flips(bool lines)                             // nobody knows y
     const int times = 600 * 60 / 4096;
     check(held[2] >= times && held[2] <= times + 1 && held[1] + 2 * held[2] >= 600 * 60 - 1,
           "ten minutes without a counter, and the firmware answers when the page has changed: the monitor passes our clock %d times, and %ld pictures stay for 2 turns", times, held[2]);
+    work = 11000, wait(10e6), watch(0);
+    for (int i = 0; i < 10; i++) cores_ask([](struct flow *, uint32_t *) { }), wait(7e6);              // our clock is beside the monitor by another part of a turn each time
+    check(pictures() > 70 * 60 * .99, "meanwhile \"bench\" takes core 1 ten times in 70 s, only for a moment: %.1f pictures a second", (double)pictures() / 70);
     leads = false, call = 50;
 }
 

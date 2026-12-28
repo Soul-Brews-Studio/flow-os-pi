@@ -312,7 +312,8 @@ static float toward(float from, float to, float up, float down)                 
         if (run_errand(page)) {                                // as if the system had just started: what it took says nothing about pictures
             turn_look();                                       // the clock has not seen the monitor meanwhile
             flow_over(flow, over, NULL);
-            last = second = clock_us(), shown_at = planned = turn_number(last), pictures = timed = 0, sum = 0, waits = false;
+            last = second = clock_us(), shown_at = planned = turn_number(last), pictures = timed = 0, sum = 0;
+            quick = 1;                                         // the firmware is still the same, but the last change of the page is too long ago to count from
         }
         // The page changes when a turn begins. After that there are three of them, and nobody looks any more at the one that gets drawn now
         // Asked for a hundredth of a turn after that: nobody knows whether the firmware still takes one that comes just before it
