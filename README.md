@@ -120,6 +120,7 @@ Keep the Pi in a network that you trust, and open no way to it from the internet
 | [src/pi/gpu.cpp](src/pi/gpu.cpp), [src/core/v3d.c](src/core/v3d.c), [tools/gpu-check.py](tools/gpu-check.py) | two tests of the graphics hardware, and a model of it after Broadcom's guide that checks one of them. The picture does not use it |
 | [src/core/](src/core) | everything that knows nothing about the Pi. The web version has the same files |
 | [patches/](patches) | what we added to [Circle](https://github.com/rsta2/circle), the C++ library below all this |
+| [tools/phrases/](tools/phrases) | what taught the cutter to know a voice, and [rooms.py](tools/phrases/rooms.py): soft voices and rooms that are not silent, tried on a PC |
 | [tools/qemu/](tools/qemu) | what we added to QEMU: the Samson Go Mic, the ReSpeaker HAT, and what the boards need for them |
 
 ## Tests

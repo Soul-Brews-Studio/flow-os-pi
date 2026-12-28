@@ -150,6 +150,27 @@ texts as they come:
   rules helped little or cut more sentences in two.
 - All 1,021 sentences of FLEURS in long recordings: none is lost, and 6.8 % wrong letters instead of 6.6 % with sentences cut by hand.
 - One hour without a restart, with a fan that goes on and off: 60 of 60 sentences.
+- **Soft voices, and rooms that are not silent.** The 120 sentences of FLEURS at four loudnesses in 17 kinds of room, 8,160 in all, on a PC
+  ([tools/phrases/](../phrases)). A voice of -26 dB is somebody near the microphone, one of -62 dB is hardly there:
+
+  | 1,560 sentences for each loudness, without other people | -26 dB | -38 dB | -50 dB | -62 dB |
+  |---|---|---|---|---|
+  | begins no phrase | 4 | 4 | 5 | 17 |
+  | more than 0.3 s of the voice is in no phrase | 32 | 32 | 37 | 90 |
+  | the last word is missing: model alone, and behind the cutter | 29, 38 | 32, 37 | 30, 42 | 30, 84 |
+  | cut into more pieces than the clean one, before and after the change below | 98, 65 | 102, 70 | 124, 90 | 192, 143 |
+  | wrong letters against the clean text: model alone, and behind the cutter | 4.4, 5.1 % | 4.5, 5.1 % | 4.6, 5.4 % | 4.6, 6.8 % |
+
+  - **The early start in the pause never changed a letter**: 0 of 8,160 sentences, 20,693 starts, 12,003 of them in vain.
+  - Down to -50 dB, and with the room 20 dB or more below the voice, no voice is missing: 0 of 2,520 sentences. The losses are in louder rooms, where the net
+    is not sure any more (a hum of 50 Hz 5 dB below the voice: 7 of 120 at -26 dB), and at -62 dB.
+  - In a room 20 dB below the voice a last word that is said softly was taken for somebody else further away, and cut off. Now the cutter compares
+    with the room as well: 45 of 1,080 sentences are cut into more pieces there, and not 128. With other people in the room nearly nothing changes: at most 0.3
+    points more wrong letters in one group, 0.1 as a rule.
+  - **Other people who talk 10 dB below the voice, or less, stay the hard case**: 114 of 120 phrases were not over 4 s after the sentence (-26 dB, 10 dB).
+  - At -62 dB the reason is a number in `look()`: what is below 1000 counts as silence, and that hides half of such a voice. With 250 nothing
+    is missing any more in a silent room (last word lost: 0 and not 8 of 120), but then people in the background are heard better, too: 24.6 %
+    wrong letters and not 20.1 % if they are 10 dB below such a voice. We left it.
 - **From 48,000 to 16,000 numbers a second**, in a room with a strong hiss: taking each third number gives 29.1 % wrong letters, our filter 15.9 %, a perfect
   one 15.8 %.
 
