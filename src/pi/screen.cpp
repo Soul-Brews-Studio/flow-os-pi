@@ -181,6 +181,6 @@ bool screen_flip(int page)
     CBcmPropertyTags firmware;
     const bool good = firmware.GetTags(m, sizeof m);
     static bool told;
-    if (!good && !told) told = true, say("screen: the firmware does not show another page. Each picture gets drawn where the monitor shows it, and may look torn");
+    if (!good && !told) told = true, say("screen: the firmware does not show another page. If that goes on, each picture gets drawn where the monitor shows it, and may look torn");
     return good;
 }
