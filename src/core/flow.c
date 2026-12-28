@@ -1022,6 +1022,6 @@ void flow_race(struct race *r, void *room, race_clock *clock)
     }
     make_dots(t->dots, 1);
     r->name = "dots";
-    race(r, try_dots, t, clock);
-    way = race_won(r, !__builtin_memcmp(t->rows[0], t->rows[1], sizeof t->rows[0]));
+    race(r, 2, try_dots, t, clock);
+    way = race_won(r, !__builtin_memcmp(t->rows[0], t->rows[1], sizeof t->rows[0]), false);
 }

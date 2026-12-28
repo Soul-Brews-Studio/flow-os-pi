@@ -100,3 +100,32 @@
     "ldr d19, [%[x1], %[half]]\n smull v26.8h, v16.8b, v30.8b\n smlal v26.8h, v17.8b, v31.8b\n ldr d21, [%[x2], %[half]]\n " \
     "ldr d18, [%[x1], %[at]]\n sadalp v7.4s, v27.8h\n sadalp v15.4s, v29.8h\n ldr d17, [%[x0], %[half]]\n sadalp v11.4s, v28.8h\n " \
     "sadalp v3.4s, v26.8h\n ldr d16, [%[x0], %[at]]\n b.ne 2b\n "
+#define DEEP_A53                                             /* 72 clocks in the model */ \
+    ".balign 16\n 1:\n smull v14.8h, v20.8b, v26.8b\n smull v10.8h, v20.8b, v24.8b\n smull v15.8h, v22.8b, v26.8b\n smull v8.8h, v16.8b, v24.8b\n " \
+    "smlal v15.8h, v23.8b, v27.8b\n smull v11.8h, v22.8b, v24.8b\n ldr d22, [%[y3], 16]\n smlal v14.8h, v21.8b, v27.8b\n " \
+    "smlal v11.8h, v23.8b, v25.8b\n add %[at], %[at], 64\n smull v13.8h, v18.8b, v26.8b\n prfm pldl1keep, [%[w], 1152]\n " \
+    "smull v12.8h, v16.8b, v26.8b\n smlal v10.8h, v21.8b, v25.8b\n ldr d20, [%[y2], 16]\n ldr d23, [%[y3], 24]\n smull v9.8h, v18.8b, v24.8b\n " \
+    "ldr d16, [%[y0], 16]\n smlal v12.8h, v17.8b, v27.8b\n smlal v11.8h, v22.8b, v28.8b\n cmp %[at], %[most]\n prfm pldl1keep, [%[w], 1088]\n " \
+    "smlal v9.8h, v19.8b, v25.8b\n ldr d18, [%[y1], 16]\n smlal v14.8h, v20.8b, v30.8b\n smlal v8.8h, v17.8b, v25.8b\n " \
+    "smlal v15.8h, v22.8b, v30.8b\n ldr d26, [%[w], 160]\n ldr d25, [%[w], 136]\n smlal v13.8h, v19.8b, v27.8b\n smlal v9.8h, v18.8b, v28.8b\n " \
+    "smlal v11.8h, v23.8b, v29.8b\n ldr d21, [%[y2], 24]\n smlal v8.8h, v16.8b, v28.8b\n ldr d22, [%[y3], 32]\n ldr d19, [%[y1], 24]\n " \
+    "smlal v10.8h, v20.8b, v28.8b\n smlal v14.8h, v21.8b, v31.8b\n ldr d24, [%[w], 128]\n smlal v13.8h, v18.8b, v30.8b\n ldr d17, [%[y0], 24]\n " \
+    "smlal v12.8h, v16.8b, v30.8b\n prfm pldl1keep, [%[w], 1216]\n ldr d16, [%[y0], 32]\n smlal v9.8h, v19.8b, v29.8b\n " \
+    "smlal v15.8h, v23.8b, v31.8b\n ldr d23, [%[y3], 40]\n ldr d27, [%[w], 168]\n smlal v13.8h, v19.8b, v31.8b\n smlal v8.8h, v17.8b, v29.8b\n " \
+    "ldr d19, [%[y1], 40]\n smlal v10.8h, v21.8b, v29.8b\n ldr d20, [%[y2], 32]\n csel %[at], xzr, %[at], eq\n smlal v12.8h, v17.8b, v31.8b\n " \
+    "ldr d21, [%[y2], 40]\n smlal v11.8h, v22.8b, v24.8b\n ldr d18, [%[y1], 32]\n smlal v8.8h, v16.8b, v24.8b\n smlal v15.8h, v22.8b, v26.8b\n " \
+    "ldr d31, [%[w], 184]\n smlal v12.8h, v16.8b, v26.8b\n ldr d29, [%[w], 152]\n smlal v11.8h, v23.8b, v25.8b\n ldr d30, [%[w], 176]\n " \
+    "smlal v14.8h, v20.8b, v26.8b\n ldr d17, [%[y0], 40]\n ldr d22, [%[y3], 48]\n smlal v15.8h, v23.8b, v27.8b\n smlal v9.8h, v18.8b, v24.8b\n " \
+    "ldr d28, [%[w], 144]\n smlal v10.8h, v20.8b, v24.8b\n ldr d20, [%[y2], 48]\n smlal v8.8h, v17.8b, v25.8b\n ldr d16, [%[y0], 48]\n " \
+    "prfm pldl1keep, [%[w], 1024]\n smlal v12.8h, v17.8b, v27.8b\n ldr d17, [%[y0], 56]\n smlal v14.8h, v21.8b, v27.8b\n " \
+    "smlal v15.8h, v22.8b, v30.8b\n ldr d23, [%[y3], 56]\n smlal v10.8h, v21.8b, v25.8b\n smlal v13.8h, v18.8b, v26.8b\n add %[y3], %[x3], %[at]\n " \
+    "smlal v12.8h, v16.8b, v30.8b\n add %[y0], %[x0], %[at]\n smlal v9.8h, v19.8b, v25.8b\n ldr d21, [%[y2], 56]\n smlal v15.8h, v23.8b, v31.8b\n " \
+    "add %[w], %[w], 256\n smlal v11.8h, v22.8b, v28.8b\n smlal v13.8h, v19.8b, v27.8b\n ldr d19, [%[y1], 56]\n ldr d18, [%[y1], 48]\n " \
+    "smlal v14.8h, v20.8b, v30.8b\n add %[y2], %[x2], %[at]\n smlal v10.8h, v20.8b, v28.8b\n smlal v8.8h, v16.8b, v28.8b\n " \
+    "add %[y1], %[x1], %[at]\n csel %[w], %[then], %[w], eq\n smlal v9.8h, v18.8b, v28.8b\n smlal v12.8h, v17.8b, v31.8b\n ldr d16, [%[y0], 0]\n " \
+    "ldr d24, [%[w], 0]\n smlal v10.8h, v21.8b, v29.8b\n smlal v14.8h, v21.8b, v31.8b\n ldr d22, [%[y3], 0]\n smlal v11.8h, v23.8b, v29.8b\n " \
+    "ldr d26, [%[w], 32]\n ldr d21, [%[y2], 8]\n smlal v13.8h, v18.8b, v30.8b\n ldr d30, [%[w], 48]\n smlal v9.8h, v19.8b, v29.8b\n " \
+    "smlal v8.8h, v17.8b, v29.8b\n ldr d29, [%[w], 24]\n sadalp v2.4s, v10.8h\n ldr d28, [%[w], 16]\n smlal v13.8h, v19.8b, v31.8b\n " \
+    "ldr d25, [%[w], 8]\n ldr d20, [%[y2], 0]\n sadalp v7.4s, v15.8h\n sadalp v1.4s, v9.8h\n ldr d27, [%[w], 40]\n ldr d18, [%[y1], 0]\n " \
+    "sadalp v4.4s, v12.8h\n ldr d23, [%[y3], 8]\n sadalp v5.4s, v13.8h\n ldr d17, [%[y0], 8]\n sadalp v3.4s, v11.8h\n ldr d31, [%[w], 56]\n " \
+    "sadalp v6.4s, v14.8h\n ldr d19, [%[y1], 8]\n sadalp v0.4s, v8.8h\n b.ne 1b\n "

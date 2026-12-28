@@ -323,7 +323,7 @@ static void band4(const float *w, const float *x, size_t x_step, int cols, float
 #ifndef __ARM_NEON
 #define band4_a53 band4
 #endif
-static int ways[MATH_RACES];                                   // for each "way" of a matrix, 1: the loop for a Cortex-A53, see loops.h
+static int ways[MATH_RACES];                                   // for each "way" of a matrix the loop that does it, see loops.h
 void math_way(int which, int way) { ways[which] = way; }
 
 // The weights lie in bands of 8 rows, column after column
@@ -507,22 +507,25 @@ void feed(const struct matrix *m, const struct input *to, int frame, const float
     const v4 by = ALL(turned);
     v4 shift = ALL(nearest + (float)zero);
     // Once in a million frames the zero has just been rounded down, and the smallest number comes out as -65. Beside weights of -63 four of
-    // those would make a sum that is too large for 16 bits
+    // those would make a sum that is too large for 16 bits. What is broken (numbers beyond 1e30, or none) becomes any byte here, so there is a
+    // limit too: with it eight products of a weight and an input are at most 8 * 63 * 64 = 32256, and deep4 can rely on that
     if (m->way == HALVES && (int8_t)(uint8_t)((u4)(ALL(l) * by + shift))[0] < -64) {
         zero++;
         shift = ALL(nearest + (float)zero);
     }
+    const int most_ = m->way == HALVES ? 64 : 127;
 #ifdef __ARM_NEON
+    const int8x16_t top = vdupq_n_s8((int8_t)most_), bottom = vnegq_s8(top);
     for (int i = 0; i < n; i += 16) {
 #define FOUR(k) vreinterpretq_s16_f32((float32x4_t)(*(const v4 *)(x + i + k) * by + shift))
         const int16x8_t a = vuzp1q_s16(FOUR(0), FOUR(4)), b = vuzp1q_s16(FOUR(8), FOUR(12));
 #undef FOUR
-        vst1q_s8(q + i, vuzp1q_s8(vreinterpretq_s8_s16(a), vreinterpretq_s8_s16(b)));
+        vst1q_s8(q + i, vmaxq_s8(vminq_s8(vuzp1q_s8(vreinterpretq_s8_s16(a), vreinterpretq_s8_s16(b)), top), bottom));
     }
 #else
     for (int i = 0; i < n; i += 4) {
         const u4 a = (u4)(*(const v4 *)(x + i) * by + shift);
-        for (int k = 0; k < 4; k++) q[i + k] = (int8_t)(uint8_t)a[k];
+        for (int k = 0; k < 4; k++) q[i + k] = (int8_t)most(-most_, least(most_, (int8_t)(uint8_t)a[k]));
     }
 #endif
     memset(q + n, 0, (size_t)(m->wide - n));                   // these columns do not exist, and their weights are 0
@@ -726,6 +729,56 @@ static void whole1(const int8_t *w, const int8_t *x, size_t wide, i4 *to)
     }
     *to = (i4)vpaddq_s32(vpaddq_s32(a, b), vpaddq_s32(c, d));
 }
+
+// The same results as halves4 without its trick, for a processor with only one vector unit (Cortex-A53): there an addition of 16 bytes costs
+// as much as a multiplication. A product of a weight (at most 63: matrix_look) and an input (at most 64: feed) has so few bits that a sum of
+// eight still fits into 16. So 64 columns are added up before anything becomes 32 bits: 72 vector instructions for 512 products, not 96. It
+// does two rows at once, for more there are not enough registers, and then the same frames with the other two
+static void deep4(const struct rows *r, const struct four *f, long groups)
+{
+    const size_t most_ = r->wide & ~(size_t)63;
+    for (; groups; groups--, f++) {
+        const int32x4_t none = vdupq_n_s32(0);
+        int32x4_t first[4];                                    // rows 0 and 1 of each frame, two sums for either. Rows 2 and 3 are in a to d
+        i4 sum[4];
+        v4 y[4], by[4];
+        register int32x4_t a __asm__("v0") = none, b __asm__("v1") = none, c __asm__("v2") = none, d __asm__("v3") = none;
+        if (most_) {
+            const int8_t *w = r->w, *then = w + 2 * DEEP, *y0 = f->x[0], *y1 = f->x[1], *y2 = f->x[2], *y3 = f->x[3];
+            size_t at = 0;
+            long half = 2;
+            __asm__ volatile(
+                "ldp d16, d17, [%[y0]]\n movi v4.16b, #0\n ldp d18, d19, [%[y1]]\n movi v5.16b, #0\n ldp d20, d21, [%[y2]]\n"
+                "movi v6.16b, #0\n ldp d22, d23, [%[y3]]\n movi v7.16b, #0\n ldp d24, d25, [%[w]]\n ldp d28, d29, [%[w], 16]\n"
+                "ldp d26, d27, [%[w], 32]\n ldp d30, d31, [%[w], 48]\n"
+                DEEP_A53
+                "addp v0.4s, v0.4s, v4.4s\n subs %[half], %[half], 1\n addp v1.4s, v1.4s, v5.4s\n addp v2.4s, v2.4s, v6.4s\n"
+                "addp v3.4s, v3.4s, v7.4s\n b.eq 2f\n"         // the loop has loaded what comes first again: the frames, and the weights of "then"
+                "stp q0, q1, [%[first]]\n movi v0.16b, #0\n movi v1.16b, #0\n stp q2, q3, [%[first], 32]\n movi v2.16b, #0\n"
+                "movi v3.16b, #0\n movi v4.16b, #0\n movi v5.16b, #0\n movi v6.16b, #0\n movi v7.16b, #0\n b 1b\n 2:\n"
+                : [w] "+&r"(w), [at] "+&r"(at), [half] "+&r"(half), [y0] "+&r"(y0), [y1] "+&r"(y1), [y2] "+&r"(y2), [y3] "+&r"(y3),
+                  "+w"(a), "+w"(b), "+w"(c), "+w"(d)
+                : [most] "r"(most_), [then] "r"(then), [x0] "r"(f->x[0]), [x1] "r"(f->x[1]), [x2] "r"(f->x[2]), [x3] "r"(f->x[3]),
+                  [first] "r"(first)
+                : "cc", "memory", "v4", "v5", "v6", "v7", "v8", "v9", "v10", "v11", "v12", "v13", "v14", "v15", "v16", "v17", "v18", "v19",
+                  "v20", "v21", "v22", "v23", "v24", "v25", "v26", "v27", "v28", "v29", "v30", "v31");
+        } else EACH(first[k] = none)
+        const int32x4_t second[4] = { a, b, c, d };
+        EACH(sum[k] = (i4)vpaddq_s32(first[k], second[k]))
+        if (most_ < r->wide)                                   // 32 columns are left
+            for (int k = 0; k < 4; k++) {
+                i4 rest;
+                whole1(r->w + most_ * ROWS, f->x[k] + most_, r->wide - most_, &rest);
+                sum[k] += rest;
+            }
+        // what finish() does, for all four side by side: each step waits several clocks for the one before
+        EACH(sum[k] -= *(const i4 *)(r->sums + ROWS) * (i4)vdupq_n_s32(f->zero[k]))
+        EACH(by[k] = *(const v4 *)r->scale * ALL(f->scale[k]))
+        EACH(y[k] = __builtin_convertvector(sum[k], v4))
+        EACH(y[k] = y[k] * by[k] + *(const v4 *)r->offset)
+        EACH(*(v4 *)(f->y[k] + r->row) = y[k])
+    }
+}
 #else
 typedef int8_t b16 __attribute__((vector_size(16), may_alias));
 typedef int16_t h16 __attribute__((vector_size(32)));
@@ -775,6 +828,7 @@ static void whole4(const struct rows *r, const struct four *f, long groups)
     for (long i = 0; i < 4 * groups; i++) whole1(r->w, f[i / 4].x[i % 4], r->wide, &sum), finish(r, f + i / 4, (int)(i % 4), sum, false);
 }
 #define halves4_a53 halves4
+#define deep4 halves4
 #define whole4_a53 whole4
 #endif
 
@@ -799,7 +853,8 @@ static void multiply_whole(const struct matrix *m, const struct input *x, float 
             const struct rows r = { (const int8_t *)m->values + (size_t)row * (size_t)m->wide, m->sums + 2 * row, m->scale + row,
                                     m->offset ? m->offset + row : none, (size_t)row, (size_t)m->wide };
             const int full = n / 4 + (n % 4 > 1);
-            if (full) (m->way == WHOLE ? ways[WHOLE] ? whole4_a53 : whole4 : ways[HALVES] ? halves4_a53 : halves4)(&r, f, full);
+            const int loop = ways[m->way];
+            if (full) (m->way == WHOLE ? loop ? whole4_a53 : whole4 : loop == DEEP_LOOP ? deep4 : loop ? halves4_a53 : halves4)(&r, f, full);
             if (n % 4 == 1) {
                 i4 sum;
                 (m->way == WHOLE ? whole1 : halves1)(r.w, f[n / 4].x[0], r.wide, &sum);
@@ -821,7 +876,7 @@ enum { HIGH = 128, LONG = 256, SEEN = 16 };                    // the weights ar
 struct trial {
     uint8_t weights[HIGH * LONG];
     int8_t q[SEEN * LONG];
-    float f[SEEN * LONG], y[2][SEEN * HIGH], scale[HIGH], offset[HIGH], room[BAND * PART], frame_scale[SEEN];
+    float f[SEEN * LONG], y[LOOPS][SEEN * HIGH], scale[HIGH], offset[HIGH], room[BAND * PART], frame_scale[SEEN];
     int32_t zero[SEEN], sum[SEEN], sums[2 * HIGH];
     struct matrix m;
     struct input x;
@@ -860,8 +915,10 @@ void math_race(struct race r[MATH_RACES], void *room, race_clock *clock)
         }
         r[way].name = name[way];
         memset(t->y, 0, sizeof t->y);
-        race(r + way, try_matrix, t, clock);
-        ways[way] = race_won(r + way, !memcmp(t->y[0], t->y[1], sizeof t->y[0]));
+        race(r + way, way == HALVES ? 3 : 2, try_matrix, t, clock);
+        bool same[LOOPS];
+        for (int i = 0; i < LOOPS; i++) same[i] = !memcmp(t->y[0], t->y[i], sizeof t->y[0]);
+        ways[way] = race_won(r + way, same[A53_LOOP], same[DEEP_LOOP]);
     }
 #undef DICE
 }

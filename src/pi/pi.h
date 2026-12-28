@@ -227,12 +227,13 @@ void remote_start(CNetSubSystem *net);                         // only if flow.t
 int remote_inside(char *who, size_t size);                     // how many are logged in, and the names of their keys
 void remote_end(void);                                         // the Pi starts again: says goodbye to everybody
 
-// ---- loops.cpp: some loops exist twice, ../core/loops.h
+// ---- loops.cpp: some loops exist twice or three times, ../core/loops.h
 
 void loops_start(void);                                        // finds out which ones are faster here. Before the other cores start
-void loops_take(int way);                                      // 0: all as always. 1: all for a Cortex-A53. -1: what was faster
+void loops_take(int way);                                      // 0: all as always. 1: all for a Cortex-A53. 2: also the halves eight deep. -1: what was faster
 const struct race *loops_race(int n);                          // NULL: there are no more
-int loops_way(int n);                                          // which one of the two runs now
+int loops_way(int n);                                          // which one of them runs now
+const char *loops_name(int way);
 
 // ---- update.cpp: a new system from another computer, first only into the memory and then onto the card
 

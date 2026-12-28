@@ -341,17 +341,20 @@ static void show_times(Shell *s, char **w)
 
 static void loops(Shell *s, char **w)
 {
-    const char *const way[] = { "auto", "old", "new" };
+    const char *const way[] = { "auto", "old", "new", "deep" };
     int to = -1;
     if (*w[1]) {
-        for (int i = 0; i < 3; i++)
+        for (int i = 0; i < 4; i++)
             if (!strcmp(w[1], way[i])) to = i;
-        if (to < 0) return s->print("loops auto, or: loops old, or: loops new\n");
+        if (to < 0) return s->print("loops auto, or: loops old, or: loops new, or: loops deep (new, and the halves eight deep)\n");
         loops_take(to - 1);
     }
     const struct race *r;
-    for (int i = 0; (r = loops_race(i)); i++) s->print("%-7s as always %u us, for a Cortex-A53 %u us, chosen at the start: %s%s\n", r->name, r->us[0], r->us[1], r->way ? "new" : "old", r->same ? "" : ", OTHER RESULTS");
-    if (to >= 0) s->print("from now on: %s\n", to ? to == 1 ? "all as always" : "all for a Cortex-A53" : "what was chosen at the start");
+    for (int i = 0; (r = loops_race(i)); i++) {
+        s->print("%-7s", r->name);
+        for (int k = 0; k < r->ways; k++) s->print(" %s %u us%s,", loops_name(k), r->us[k], r->same[k] ? "" : " (OTHER RESULTS)");
+        s->print(" chosen at the start: %s. Now: %s\n", loops_name(r->way), loops_name(loops_way(i)));
+    }
 }
 
 static const struct command { const char *name, *words, *what; void (*run)(Shell *s, char **words); } commands[] = {
@@ -381,7 +384,7 @@ static const struct command { const char *name, *words, *what; void (*run)(Shell
     { "layer", "[off]", "tries whether the display hardware enlarges a small picture over ours, for a minute", gpu_layer },
     { "gpu", "", "tries whether the 3D part of a Raspberry Pi 3 draws for us, and how fast", gpu_probe },
     { "crash", "", "breaks the system, to see what it looks like. Only the power switch helps after that", crash },
-    { "loops", "[auto|old|new]", "which loops suit this processor, and how fast each one was at the start", loops },
+    { "loops", "[auto|old|new|deep]", "which loops suit this processor, and how fast each one was at the start", loops },
     { "bench", "flow|ears FILE", "the same work again and again, to compare versions", bench },
     { "pmu", "[off]", "counts inside of the processor from now on; again: shows it", pmu },
     { "bar", "on [LATE]|off", "a white bar that moves by the same step in each turn of the monitor, to film it", set_bar },

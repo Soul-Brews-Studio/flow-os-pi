@@ -27,10 +27,10 @@ int main(void)
     uint32_t dice = 1;
     int failed = 0;
     setvbuf(stdout, NULL, _IONBF, 0);
-    for (int loop = 0; loop < 6; loop++)                       // each way with both of its loops
+    for (int loop = 0; loop < 7; loop++)                       // each way with both of its loops, and the halves with their third one
         for (int cols = 32; cols <= 2048; cols *= 2)
             for (int frames = 1; frames <= 8; frames++) {
-                const int way = loop % 3;
+                const int way = loop < 6 ? loop % 3 : HALVES;
                 math_way(way, loop / 3);
                 const int rows = 16;
                 const size_t bytes = (size_t)(rows * cols) * (way == FLOATS ? 4 : 1);

@@ -1,4 +1,4 @@
-// Which of the loops that exist twice suit this processor: ../core/loops.h. A few milliseconds at the start, while nothing else runs.
+// Which of the loops that exist more than once suit this processor: ../core/loops.h. A few milliseconds at the start, while nothing else runs.
 #include "pi.h"
 #include "../core/loops.h"
 
@@ -22,19 +22,29 @@ void loops_start(void)
     math_race(races, room, clock_us);
     delete[] memory;
     for (int i = 0; i < ALL; i++) ways[i] = races[i].way;
-    int n = text(line, sizeof line, "loops, us as always / for a Cortex-A53:");
+    int n = text(line, sizeof line, "loops, us as always / for a Cortex-A53 / eight deep:");
     for (int i = ALL - 1; i >= 0; i--) {
         const struct race *r = &races[i];
-        n += text(line + n, sizeof line - n, "%s %s %u / %u, takes the %s", i < ALL - 1 ? "," : "", r->name, r->us[0], r->us[1], r->way ? "new" : "old");
-        if (!r->same) say("loops: the new one for %s gives other results. It stays off, and this should not be", r->name);
+        n += text(line + n, sizeof line - n, "%s %s %u / %u", i < ALL - 1 ? "," : "", r->name, r->us[0], r->us[1]);
+        if (r->ways > DEEP_LOOP) n += text(line + n, sizeof line - n, " / %u", r->us[DEEP_LOOP]);
+        n += text(line + n, sizeof line - n, ", %s", r->way == DEEP_LOOP ? "deep" : r->way ? "new" : "old");
+        for (int way = 1; way < r->ways; way++)
+            if (!r->same[way]) say("loops: the one for %s that is %s gives other results. It stays off, and this should not be", r->name, loops_name(way));
     }
     say("%s", line);
 }
 
-void loops_take(int way)                                       // 0 or 1: all of them; -1: what was faster
+// Below 0: what was faster; else this one for all. Who has no such loop, or a wrong one, takes the one before it
+void loops_take(int way)
 {
-    for (int i = 0; i < ALL; i++) take(i, way < 0 ? races[i].way : way && races[i].same);
+    for (int i = 0; i < ALL; i++) {
+        const struct race *r = &races[i];
+        int to = way < 0 ? r->way : way;
+        while (to && (to >= r->ways || !r->same[to])) to--;
+        take(i, to);
+    }
 }
 
 const struct race *loops_race(int n) { return n < ALL ? &races[n] : NULL; }
 int loops_way(int n) { return ways[n]; }
+const char *loops_name(int way) { return way == DEEP_LOOP ? "eight deep" : way ? "for a Cortex-A53" : "as always"; }

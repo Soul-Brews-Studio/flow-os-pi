@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""a53-order.py [TRIES]: writes src/core/loops-a53.h, the loops that take the most time in an order for a Cortex-A53 (Raspberry Pi 3).
+"""a53-order.py [TRIES [NAME...]]: writes src/core/loops-a53.h, the loops that take the most time in an order for a Cortex-A53 (Raspberry Pi 3).
+With names (DOTS BAND HALVES WHOLE DEEP) only these are made again, and the others stay as they are.
 
 That processor takes two instructions a clock, strictly in their order, and at most one of them is a vector of 128 bits. A load of 128 bits is sent off alone
 and costs two clocks. A load of 64 bits goes beside a vector instruction: so 128 bits come in two halves, one by way of a normal register ("ins").
@@ -125,6 +126,23 @@ def whole():                                                   # here a product 
     return begin, c + ["b.ne 2b"]
 
 
+def deep():                                                    # sums of 16 bits take eight products each before they go into 32 bits: 2 rows, 4 frames, 64 columns
+    c = []
+    def frames(col): c.extend(f"ldr d{16 + 2 * f + h}, [%[y{f}], {16 * col + 8 * h}]" for f in range(4) for h in (0, 1))
+    def weights(col): c.extend(f"ldr d{24 + 4 * (col % 2) + 2 * r + h}, [%[w], {32 * r + 16 * (col % 2) + 128 * (col // 2) + 8 * h}]" for r in (0, 1) for h in (0, 1))
+    c.extend(f"prfm pldl1keep, [%[w], {1024 + 64 * k}]" for k in range(4))
+    for col in range(4):
+        for r in 0, 1:
+            for f in range(4):
+                for h in 0, 1: c.append(f"{'smlal' if col or h else 'smull'} v{8 + 4 * r + f}.8h, v{16 + 2 * f + h}.8b, v{24 + 4 * (col % 2) + 2 * r + h}.8b")
+                if col == 3: c.append(f"sadalp v{4 * r + f}.4s, v{8 + 4 * r + f}.8h")
+        if col == 1: c.extend(["add %[at], %[at], 64", "cmp %[at], %[most]", "csel %[at], xzr, %[at], eq"])
+        if col == 2: c.extend(["add %[w], %[w], 256", "csel %[w], %[then], %[w], eq"])
+        if col == 3: c.extend(f"add %[y{f}], %[x{f}], %[at]" for f in range(4))
+        frames((col + 1) % 4); weights((col + 2) % 4)
+    return [".balign 16", "1:"], c + ["b.ne 1b"]
+
+
 def band():
     c, spare, turn = [], ["t0", "t1", "t2", "t3"], [0]
     c.extend(["add %[at], %[at], 16", "cmp %[at], %[end]", "csel %[at], xzr, %[at], eq", "add %[half], %[at], 8",
@@ -159,8 +177,13 @@ def dots():                                                    # 16 pixels
     return [".balign 16", "1:"], c + ["b.ne 1b"]
 
 tries = int(sys.argv[1]) if len(sys.argv) > 1 else 30000
+path = pathlib.Path(__file__).resolve().parent.parent / "src/core/loops-a53.h"
 out = ["// Made by tools/a53-order.py, which also says what this is: change that, not this"]
-for name, what in (("DOTS", dots), ("BAND", band), ("HALVES", halves), ("WHOLE", whole)):
+there = {t.split("_A53")[0]: "#define " + t.rstrip("\n") for t in path.read_text().split("\n#define ")[1:]} if sys.argv[2:] else {}
+for name, what in (("DOTS", dots), ("BAND", band), ("HALVES", halves), ("WHOLE", whole), ("DEEP", deep)):
+    if sys.argv[2:] and name not in sys.argv[2:] and name in there:
+        out.append(there[name])
+        continue
     begin, body = what()
     code = [Instruction(t) for t in body]
     first = clocks(code); best, code = better(code, tries)
@@ -171,4 +194,4 @@ for name, what in (("DOTS", dots), ("BAND", band), ("HALVES", halves), ("WHOLE",
         if len(lines[-1]) + len(t) > 140: lines.append("")
         lines[-1] += t + "\\n "
     out.append(" \\\n".join(f'    "{l}"' for l in lines))
-(pathlib.Path(__file__).resolve().parent.parent / "src/core/loops-a53.h").write_text("\n".join(out) + "\n")
+path.write_text("\n".join(out) + "\n")

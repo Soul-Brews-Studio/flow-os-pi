@@ -161,7 +161,7 @@ static void begin(Shell *s, const char *what)
              CMachineInfo::Get()->GetMachineName(), first.mhz, first.degrees, first.weak, first.hot);
     s->print("loops:");
     const struct race *r;
-    for (int i = 0; (r = loops_race(i)); i++) s->print("%s %s %s", i ? "," : "", r->name, loops_way(i) ? "for a Cortex-A53" : "as always");
+    for (int i = 0; (r = loops_race(i)); i++) s->print("%s %s %s", i ? "," : "", r->name, loops_name(loops_way(i)));
     s->print("\n");
 }
 
