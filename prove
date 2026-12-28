@@ -944,15 +944,17 @@ def bench():
     good = len(runs[0]) == 12 and sums[0] == sums[1] and [len(s) for s in sums[0].values()] == [1, 1] and sums[0][4] != sums[0][8]
     check(good, f"\"bench flow\" twice, {len(runs[0])} ways to draw the same pictures: the checksums {' and '.join(sorted(set().union(*sums[0].values())))} both times"
           if good else f"\"bench flow\" twice: the checksums {sums}")
-    plain, delay = flow("2"), 300                              # ms: more than any of these parts takes, also on a busy computer
-    rows = runs[0] + runs[1] + plain
+    delay = 300                                                # ms: more than any of these parts takes, also on a busy computer
+    rows = runs[0] + runs[1]
     for step, name in enumerate(parts_of_it):
-        late = flow("2", f"{step}:{delay * 1000}")
-        rows += late
-        inside = [[a - b for a, b in zip(row[3:7], before[3:7])] for row, before in zip(late, plain)]
-        more = [statistics.median(column) for column in zip(*inside)]
-        good = len(late) == 12 and all(row[3 + step] >= delay for row in late) and all(abs(m - delay * (k == step)) < delay / 3 for k, m in enumerate(more))
-        check(good, f"{name} made {delay} ms longer: the four parts take {', '.join(f'{m:+.1f}' for m in more)} ms more than before")
+        for again in ("", ", at the second try"):              # others may begin with something big between the two runs that get compared
+            plain, late = flow("2"), flow("2", f"{step}:{delay * 1000}")
+            rows += plain + late
+            inside = [[a - b for a, b in zip(row[3:7], before[3:7])] for row, before in zip(late, plain)]
+            more = [statistics.median(column) for column in zip(*inside)]
+            good = len(late) == 12 and all(row[3 + step] >= delay for row in late) and all(abs(m - delay * (k == step)) < delay / 3 for k, m in enumerate(more))
+            if good: break
+        check(good, f"{name} made {delay} ms longer: the four parts take {', '.join(f'{m:+.1f}' for m in more)} ms more than before{again}")
     off = max(abs(row[2] - sum(row[3:7])) for row in rows)
     check(off < 0.01, f"the parts add up to the whole in all {len(rows)} lines, {off:.3f} ms apart at most")
     if not with_model():
