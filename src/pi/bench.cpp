@@ -17,7 +17,7 @@ static const struct { unsigned number; const char *name; } events[] = {         
 enum { EVENTS = sizeof events / sizeof *events };
 struct counted { uint64_t n, cycles, event[EVENTS]; };         // n: pieces of work
 
-static struct { struct counted slot[PMU_SLOTS]; unsigned round; bool open; uint64_t cycles; uint32_t event[EVENTS]; } __attribute__((aligned(64))) counter[CORES];
+static struct { struct counted slot[PMU_SLOTS]; unsigned round; bool open, begun; uint64_t cycles; uint32_t event[EVENTS]; } __attribute__((aligned(64))) counter[CORES];
 static volatile bool counting;
 static volatile unsigned pmu_round;                            // each core throws away the numbers of an older one itself
 static int counters;                                           // so many events at the same time
@@ -47,8 +47,9 @@ static void pmu_read(uint64_t *cycles, uint32_t event[EVENTS])
 
 void pmu_from(void)
 {
-    if (!counting) return;
     auto c = &counter[CMultiCoreSupport::ThisCore()];
+    c->begun = counting;                                       // "pmu" may come in the middle of a piece: that one does not count
+    if (!c->begun) return;
     if (!c->open) pmu_open();
     pmu_read(&c->cycles, c->event);
 }
@@ -56,7 +57,7 @@ void pmu_from(void)
 void pmu_to(int slot)
 {
     auto c = &counter[CMultiCoreSupport::ThisCore()];
-    if (!counting || !c->open) return;
+    if (!counting || !c->begun) return;
     uint64_t cycles;
     uint32_t event[EVENTS] = { };
     pmu_read(&cycles, event);
@@ -189,6 +190,7 @@ static struct run {
     size_t pitch;
     uint64_t look[2], step[FLOW_STEPS], frame;                 // what it says: us for the porthole and the voice box; for the steps, and before them
     uint32_t most, sum;                                        // the longest picture; the checksum
+    volatile bool enough;                                      // nobody waits for the rest
 } job;
 
 // A mistake on purpose, only in the pictures of "bench": it has to show up in the numbers of this part, and in no others
@@ -206,7 +208,7 @@ static void draw(struct flow *flow, uint32_t *page)            // on core 1. Wit
     flow_quality(flow, job.cell);
     flow_over(flow, NULL, NULL);
     job.sum = 2166136261u;
-    for (int i = -1; i < job.pictures; i++) {
+    for (int i = -1; i < job.pictures && !job.enough; i++) {
         const bool voice = i >= half;
         struct flow_look l = { };
         const float wave = (float)(i * 37 % 100) / 100;        // the levels go up and down like those of a voice, always in the same way
@@ -259,7 +261,7 @@ static void bench_flow(Shell *s, char **w)
     if (!memory) s->print("there is not enough memory for a picture: only into the memory of the screen\n");
     const bool listens = speech().on;
     speech_turn(false);                                        // core 3 has to be free
-    for (const uint32_t since = now(); speech_thinks() && ago(since) < 60000; ) let_others(20);
+    for (const uint32_t since = now(); speech_thinks() && ago(since) < 60000 && !s->gone(); ) let_others(20);
     const bool busy = speech_thinks();
     if (busy) s->print("a phrase is still being written down: try it again later\n");
     if (!busy) begin(s, "bench flow");
@@ -278,7 +280,7 @@ static void bench_flow(Shell *s, char **w)
                 job.to = normal ? (uint32_t *)(memory + (64 - (uintptr_t)memory % 64)) : NULL;
                 job.pitch = normal ? pitch : screen.pitch;
                 while (!cores_ask(draw)) let_others(5);
-                while (cores_asked()) let_others(5);
+                for (; cores_asked(); let_others(5)) job.enough = s->gone();       // this also gives the connection its turn, or ssh gives up after some time
                 look_again();
                 if (!sum) sum = job.sum;
                 same = same && sum == job.sum;
@@ -332,7 +334,8 @@ static void bench_ears(Shell *s, char **w)
              "picture       run  phrases       ms    core 0   core 1   core 2   core 3   together  text      thoughts\n");
     bool same = true;
     uint32_t sum = 0, thoughts = 0;
-    const char *trouble = NULL;
+    // What somebody has just said gets written down first: else it would be among the work of run 1
+    const char *trouble = speech_finish([](Shell *shell) { return shell->gone(); }, s) ? NULL : "a phrase is still being written down: try it again later";
     for (int stands = 0; stands < (screen.w ? 2 : 1) && !trouble; stands++) {
         int all = 0, least_ms = 0, most_ms = 0;
         still = stands;

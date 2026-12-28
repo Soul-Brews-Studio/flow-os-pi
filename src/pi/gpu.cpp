@@ -221,7 +221,7 @@ void gpu_layer(Shell *s, char **w)
     unsigned one = 0, two = 0;
     const bool taken = put_small(0, &one) && put_line(&two);
     if (!taken || (!monitor.real && !one)) {
-        if (taken) take_away();
+        take_away();                                           // it may have taken only the first one
         layer_wanted = layer_there = false;
         return s->print("the firmware %s: there is no layer, and nothing has changed\n", taken ? "does not know layers (in an emulated Pi it never does)" : "refuses the message");
     }

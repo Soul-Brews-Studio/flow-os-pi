@@ -3,7 +3,7 @@
 to try next. ADDRESS stands on the second line of the Pi's screen, and is something like 192.168.1.50.
 
 Start the Pi again, start this, and say the same sentence now and then: at the beginning, after 5 minutes, and near the end."""
-import json, sys, time, urllib.error, urllib.request
+import json, math, sys, time, urllib.error, urllib.request
 
 EVERY = 2                                                      # seconds
 
@@ -59,7 +59,10 @@ def advice(rows, looks, log):
     hot = "are too hot" in log or (looks[-1]["hot"] or 0) > 0
     a, b = first.get("quiet"), last.get("quiet")
     turn, wanted = looks[-1]["turn"], looks[-1]["wanted"] or 60
-    goal = min(wanted, 1000 / turn if turn else 60)            # a 4K monitor gets 30 from the Pi, and flow.txt may want less
+    hz = 1000 / turn if turn else 60                           # a 4K monitor gets 30 from the Pi, and flow.txt may want less
+    goal = hz / max(1, math.ceil(hz / wanted - .05))           # each picture stays for whole turns, as in src/core/pace.c: 75 Hz are 37.5 pictures and not 60
+    stayed = last.get("held") or {}                            # an older version trembles, and so does this one if many pictures are late
+    trembles = max(stayed.values(), default=0) < 95
     said = []
     if weak: said.append("Too little voltage: the firmware slows the processor down. A better power supply, before anything else. Then measure again.")
     if hot or (a and b and b < a * .95):
@@ -67,8 +70,8 @@ def advice(rows, looks, log):
                     + (": a heat sink or a fan, and on a 3 A+ temp_soft_limit=70 under [pi3+] in config.txt." if hot else ", but the Pi says nothing of heat: look at the degrees and MHz."))
     if b is None: said.append("No picture was counted while it was quiet: be silent for a while.")
     elif b >= goal * .98: said.append(f"FPS stays at {b:.0f}, as fast as wanted: drawing is fast enough. Nothing to try here.")
-    elif b >= 30.5: said.append("FPS between 30 and 59: a picture stays for one turn of the monitor, the next for two, so it trembles. Try fps = 30 in flow.txt.")
-    else: said.append("FPS of 30 or below: too much work for a picture. Try screen = 960x540 in flow.txt: 56 % of the pixels, softer letters.")
+    elif b >= 30.5 and trembles: said.append("FPS between 30 and 59, and not all pictures stay for the same time, so it trembles. Try fps = 30 in flow.txt.")
+    else: said.append(f"FPS of {b:.0f}, and {goal:.0f} are wanted: too much work for a picture. Try screen = 960x540 in flow.txt: 56 % of the pixels, softer letters.")
     c = last.get("speaking")
     if b and c and c < b * .95: said.append(f"While somebody speaks it is slower: {c:.0f} and not {b:.0f}.")
     return said

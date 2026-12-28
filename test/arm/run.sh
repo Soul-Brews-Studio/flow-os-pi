@@ -21,5 +21,14 @@ try ears "$here/../ears.c" "$here"/../../src/core/ears*.c
 try ears-end "$here/ears-end.c" "$here"/../../src/core/ears*.c
 try loops "$here/loops.c" "$here"/../../src/core/{ears*,flow,letters,letters-px}.c
 try ears-words "$here/../ears-words.c" "$here"/../../src/core/ears*.c
+pi() {          # what of src/pi has the picture in it, with a monitor that is played: pi.cpp
+  local f objects=() flags=(-O2 -g -mcpu=cortex-a53 -mlittle-endian -DAARCH=64 -DRASPPI=3 -DVERSION='"9.9"' -fsigned-char -ffunction-sections -fdata-sections -Wall -Wextra -Werror)
+  for f in "$here/pi.cpp" "$here"/../../src/pi/{cores,screen,times,bench}.cpp; do
+    objects+=("pi-$(basename "$f" .cpp).o")
+    "${gcc%gcc}g++" -std=c++17 -fno-exceptions -fno-rtti -fno-threadsafe-statics -fno-use-cxa-atexit "${flags[@]}" -I"$CIRCLE/include" -include "$here/played.h" -c -o "${objects[-1]}" "$f" || { failed=1; return; }
+  done
+  try pi "${objects[@]}" "$here"/../../src/core/{console,letters,letters-px,pace,said,settings,text,thai,thai-font,thai-words}.c
+}
+pi
 [ $failed = 0 ] && echo "all passed on the emulated Cortex-A72"
 exit $failed

@@ -99,14 +99,16 @@ static void ask_monitor(void)
     static unsigned lines[TIMES][OUTPUTS][2];
     double some[TIMES];
     const bool counts = answers(ARM_IO_BASE + 0x400058);
+    uint64_t least_us = 10000;                                 // for a turn, as far as it is known
     for (int i = 0; i < TIMES; i++) {
         uint32_t m[] = { 0x4800e, 4, 4, 0 };
         CBcmPropertyTags firmware;
         if (!firmware.GetTags(m, sizeof m)) return;
         at[i] = clock_us();
         if (i == 1 && (at[1] - at[0] < 1000 || at[1] - at[0] > 100000)) return;        // it does not wait
-        for (int k = 0; k < 2 && counts; k++) {
-            while (clock_us() < at[i] + (k ? 7000 : 3000)) { }
+        if (i && at[i] - at[i - 1] < least_us) least_us = at[i] - at[i - 1];
+        for (int k = 0; k < 2 && counts && i; k++) {           // well before the next one begins. After the first answer nobody knows yet when that is
+            while (clock_us() < at[i] + least_us * (k ? 7 : 3) / 10) { }
             for (int o = 0; o < OUTPUTS; o++) when[i][o][k] = clock_us(), lines[i][o][k] = line(o);
         }
     }

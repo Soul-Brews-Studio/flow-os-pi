@@ -136,6 +136,7 @@ void times_draw(int step, uint32_t us);                        // each core coun
 void times_hear(uint32_t us);
 void times_flip(uint32_t us);                                  // the next two: only core 1
 void times_held(unsigned turns);
+void times_begin(void);                                        // the writing of a phrase, or of a guess, begins. Only core 0
 void times_phrase(uint32_t waited_ms, uint32_t worked_ms);     // only core 0
 void times_guess(bool right);                                  // only core 0
 void times_step(int step, uint32_t us);                        // these two: core 1
@@ -208,6 +209,8 @@ void speech_turn(bool on);
 // A WAV file instead of the microphone. For a shell: show gets the number of each phrase as soon as it is written down, and gone says that
 // nobody waits for them any more. NULL: all went well
 const char *speech_hear(const char *path, void (*show)(class Shell *, unsigned number), bool (*gone)(class Shell *), class Shell *);
+// The phrase that the microphone hears just now is over, and this comes back when nobody writes any more. false: that takes longer than a minute
+bool speech_finish(bool (*gone)(class Shell *), class Shell *);
 bool speech_thinks(void);                                      // the model on the card has work, for any core
 enum { SPEECH_PIECE = 2500 };                                  // us: no piece of it takes longer on a real Pi. In the emulator 50 ms
 bool speech_piece(void);                                       // does one. false: just now the others have all of them

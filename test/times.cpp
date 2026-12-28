@@ -51,9 +51,13 @@ int main(void)
     core = 0, times_guess(true), times_guess(false), times_guess(true), times_phrase(300, 2000);
     t = times();
     check(t.phrases == 1 && t.waited_ms == 300 && t.worked_ms == 2000 && t.phrase_pieces[0] == 1 && t.phrase_pieces[3] == 4 && t.guesses_right == 2 && t.guesses_wrong == 1, "a phrase, its pieces on each core, and the guesses");
-    core = 3, thinks = true, times_hear(100), times_hear(100), thinks = false;
+    times_begin(), core = 3, thinks = true, times_hear(100), times_hear(100), thinks = false;
     core = 0, times_phrase(310, 1500), t = times();
     check(t.phrases == 2 && t.waited_ms == 310 && t.worked_ms == 1500 && !t.phrase_pieces[0] && t.phrase_pieces[3] == 2 && t.hear[3].n == 6, "the next phrase has only its own pieces");
+
+    core = 3, times_hear(100), times_hear(100), core = 0, times_guess(false), times_begin();
+    core = 3, times_hear(100), core = 0, times_phrase(290, 1400), t = times();
+    check(!t.phrase_pieces[0] && t.phrase_pieces[3] == 1 && t.hear[3].n == 9, "and nothing of a guess that was wrong, or of what the model does once after the start");
 
     ms = 9000, times_new(), ms = 9250, t = times();
     bool empty = times_since() == 250 && !t.phrases && !t.flip.n && !t.picture.n && !t.guesses_right;

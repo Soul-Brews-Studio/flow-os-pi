@@ -225,6 +225,7 @@ public:
             idle = false;
             if (!guess && !me->now.number) begin(me);          // else it is there already
             const uint32_t begun = now();
+            times_begin();
             ears_hear(ears, me->now.sound, me->now.samples);
             work();
             const uint32_t done = now();
@@ -536,6 +537,21 @@ const char *speech_hear(const char *path, void (*show)(class Shell *, unsigned n
     const char *trouble = hear_file(path);
     asks = NULL;
     return trouble;
+}
+
+bool speech_finish(bool (*nobody)(class Shell *), class Shell *s)
+{
+    if (!ready || asks) return true;                           // speech_hear() says so
+    hear_end();
+    asks = s, reads = true;                                    // the microphone has to wait meanwhile
+    bool busy = true;
+    for (const uint32_t since = now(); busy && ago(since) < 60000 && !nobody(s); ) {
+        busy = speech_thinks();
+        for (int i = 0; i < writers; i++) busy |= writer[i].now.number || writer[i].next.number;
+        if (busy) let_others(20);
+    }
+    reads = false, asks = NULL;
+    return !busy;
 }
 
 class Listener : public CTask

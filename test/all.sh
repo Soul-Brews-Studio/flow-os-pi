@@ -55,7 +55,8 @@ run_clients() {                                                 # ssh, with Open
 }
 run_language() { python3 -B /lab/test/ears-language.py; }       # tools/ears: which words follow each other
 run_gpu() { python3 -B /lab/tools/gpu-check.py 320x208 1280x720; }    # what "gpu" gives to the 3D part of a Pi 3, walked through record by record
-run_arm() { /lab/test/arm/run.sh "$out/arm-code"; }             # loops that only the Arm has, on an emulated Cortex-A72
+run_measure() { python3 -B /lab/test/measure.py; }              # what tools/measure.py advises
+run_arm() { /lab/test/arm/run.sh "$out/arm-code"; }             # loops that only the Arm has, and the picture with a played monitor, on an emulated Cortex-A72
 run_fuzzer() {
   mkdir "$1.seeds"
   # Some tests can write down what they try: the fuzzer goes on from there
@@ -94,6 +95,7 @@ all run_clients ssh-clients
 all run_language ears-language
 all run_arm arm
 all run_gpu gpu
+all run_measure measure
 # shellcheck disable=SC2046
 [ "$seconds" = 0 ] || all run_fuzzer $(tests '^fuzz-')
 [ "$failed" = 0 ] && echo "all passed" || echo "some failed"

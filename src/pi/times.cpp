@@ -72,15 +72,22 @@ void times_step(int step, uint32_t us) { add(&mine()->step[step], us); }
 void times_picture(uint32_t us) { add(&mine()->picture, us); }
 void times_guess(bool right) { struct times *t = mine(); right ? t->guesses_right++ : t->guesses_wrong++; }
 
-// All pieces of speech belong to some phrase: those of the last one are the ones that have come since the one before it
+// The pieces of a phrase are those that have come since its writing began. Those before that were for another one, or for a guess that was wrong
+static unsigned before[CORES], of;                             // of: the round that these are from
+void times_begin(void)
+{
+    const struct times t = times();
+    of = round;
+    for (int core = 0; core < CORES; core++) before[core] = t.hear[core].n;
+}
+
 void times_phrase(uint32_t waited_ms, uint32_t worked_ms)
 {
-    static unsigned before[CORES], of;                         // of: the round that these are from
     const struct times t = times();
     struct mine *m = &all[CMultiCoreSupport::ThisCore()];
     mine();                                                    // this core may be the first in a new round
     struct times *to = &m->by[TIMES_QUIET];                    // always here, whether the model has just finished or not yet: there is only one last phrase
     if (of != round) of = round, memset(before, 0, sizeof before);
-    for (int core = 0; core < CORES; core++) to->phrase_pieces[core] = t.hear[core].n - before[core], before[core] = t.hear[core].n;
+    for (int core = 0; core < CORES; core++) to->phrase_pieces[core] = t.hear[core].n - before[core];
     to->phrases++, to->waited_ms = waited_ms, to->worked_ms = worked_ms;
 }

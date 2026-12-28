@@ -145,6 +145,7 @@ void cores_step(int step, int cores)
 
 bool cores_write(void)
 {
+    if (stop) never_again();                                   // whoever has asked for this errand may never get a turn again to end it
     __atomic_store_n(&rest, UINT64_MAX, __ATOMIC_RELEASE);     // no picture needs core 2
     return think(true);
 }
@@ -290,6 +291,7 @@ static float toward(float from, float to, float up, float down)                 
     uint64_t last = clock_us(), second = last;
     uint64_t shown_at = turn_number(last), planned = shown_at; // turns: when the newest page was asked for, and when it should have been
     double seconds = 0;
+    bool waits = false;                                        // the firmware answers a flip only when the page has changed
     flow_quality(flow, pace.cell);
     flow_over(flow, over, NULL);
 
@@ -304,7 +306,10 @@ static float toward(float from, float to, float up, float down)                 
         // Asked for a hundredth of a turn after that: nobody knows whether the firmware still takes one that comes just before it
         const auto flip_time = [turn](uint64_t n) { return turn_time(n) + (uint64_t)(turn * 10 * (float)(1 + look.late)); };
         uint64_t at = shown_at + (uint64_t)pace.turns;
-        if (flip_time(at) < clock_us()) at = turn_number(clock_us()) + 1;
+        // If the firmware waits, core 1 comes back from the last flip only when this turn begins. So then the picture may get ready until shortly before its
+        // end: 0.8 of a turn, as pace_late() does something about pictures that take longer
+        const uint64_t grace = waits ? (uint64_t)(turn * 800) : 0;
+        if (flip_time(at) + grace < clock_us()) at = turn_number(clock_us()) + 1;
         // Late enough that it shows the newest sound, and early enough to be ready. While somebody writes the time belongs together: then at once
         const uint64_t needs = (uint64_t)((most * reserve() + 2) * 1000);
         pause(speech_thinks() || flip_time(at) < needs ? 0 : flip_time(at) - needs);
@@ -349,14 +354,17 @@ static float toward(float from, float to, float up, float down)                 
         const float took = (float)(end - start) / 1000;
         usual += (usual && took > 2 * usual ? usual : took - usual) / (usual ? 8 : 1);
         most = took > most ? took : most - (most - took) / 256;
-        const bool late = end > flip_time(at) + (uint64_t)(turn * 1000 / 64);
+        const bool late = end > flip_time(at) + grace + (uint64_t)(turn * 1000 / 64);
         if (late) at = turn_number(end) + 1;                   // not now: the monitor is in the middle of a picture
         pause(flip_time(at));
         if (stop) never_again();
         times_picture((uint32_t)(end - start));
         const uint64_t asked = clock_us();
         screen_flip(page);
-        times_flip((uint32_t)(clock_us() - asked));
+        const uint32_t answer = (uint32_t)(clock_us() - asked);
+        times_flip(answer);
+        if ((float)answer > turn * 500) waits = true;
+        else if ((float)answer < turn * 60) waits = false;     // between them: it was asked shortly before the page changed
         const uint64_t before = shown_at;
         shown_at = turn_number(asked + (uint64_t)(turn * 100));    // the clock follows the monitor and may have gone back a little
         times_held((unsigned)(shown_at - before));             // for the page before this one

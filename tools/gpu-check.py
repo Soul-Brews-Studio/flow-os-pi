@@ -382,6 +382,11 @@ class Pi:
         if not thread: self.r[0x300] = self.hardware.used
 
 
+class Half(Pi):
+    """A firmware that takes the first layer and refuses the message with the second one"""
+    def ask(self, m, n): return 0 if m[0] == 0x48015 and m[3] >> 8 & 255 == 2 and m[3] >> 16 & 255 else super().ask(m, n)
+
+
 def main():
     lib = build(); lib.wrong.restype = ctypes.c_uint; failed = 0
     # The page of the command keeps the size it had first, so each size gets a library of its own
@@ -395,7 +400,9 @@ def main():
     print(f"    {pi.starts} lists walked, {pi.hardware.fault or 'nothing wrong'}; pixels of the last picture that are wrong: {lib.wrong()}; power: {'STILL ON' if pi.on else 'off'}", flush=True)
     failed += bool(pi.hardware.fault or pi.on or lib.wrong() or pi.starts != 60)
     print("== layer", flush=True)
-    lib.command(1); print("    ", pi.planes); failed += not (pi.planes.get(1) and pi.planes.get(2))
+    pi = Half(lib, w, h); lib.command(1); left = any(pi.planes.values()); failed += left
+    print(f"    only the first one was taken, and it is {'STILL THERE' if left else 'gone again'}", flush=True)
+    pi = Pi(lib, w, h); lib.command(1); print("    ", pi.planes); failed += not (pi.planes.get(1) and pi.planes.get(2))
 
     print("== broken on purpose: each has to be noticed", flush=True)
     def poke(part, at, data, thread=1):                        # some bytes of what the hardware reads
