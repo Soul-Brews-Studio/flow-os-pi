@@ -168,7 +168,7 @@ texts as they come:
     with the room as well: 45 of 1,080 sentences are cut into more pieces there, and not 128. With other people in the room nearly nothing changes: at most 0.3
     points more wrong letters in one group, 0.1 as a rule.
   - **Other people who talk 10 dB below the voice, or less, stay the hard case**: 114 of 120 phrases were not over 4 s after the sentence (-26 dB, 10 dB).
-  - At -62 dB the reason is a number in `look()`: what is below 1000 counts as silence, and that hides half of such a voice. With 250 nothing
+  - At -62 dB the reason is a number in `look()`: what is below 1000 counts as silence, and that hides much of such a voice. With 250 nothing
     is missing any more in a silent room (last word lost: 0 and not 8 of 120), but then people in the background are heard better, too: 24.6 %
     wrong letters and not 20.1 % if they are 10 dB below such a voice. We left it.
 - **From 48,000 to 16,000 numbers a second**, in a room with a strong hiss: taking each third number gives 29.1 % wrong letters, our filter 15.9 %, a perfect

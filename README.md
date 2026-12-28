@@ -90,7 +90,8 @@ done it, the letters in which they differ are golden. The Pi begins to write in 
 the result is still the same, and a run during which the processor changed its speed does not count. In an emulator that is always so.
 `bench flow 20 2:5000` makes step 2 of its pictures 5000 us longer, to see whether the numbers say so.
 `bar on` puts a white bar on the picture that moves by the same step in each turn of the monitor: film it in slow motion, and pictures that come late show.
-On a computer in the same network `tools/measure.py ADDRESS` asks the Pi for ten minutes and says what to try next.
+On a computer in the same network `tools/measure.py ADDRESS` asks the Pi for ten minutes and says what to try next, and `tools/board-numbers.py FOLDER ssh ADDRESS`
+asks for everything at once: the log, the loops, the counters, and `bench flow` seven times.
 
 `layer`, `gpu` and `pmu` try hardware that no emulator has. [FIRST-BOOT.md](FIRST-BOOT.md) says how, and what can go wrong.
 
@@ -115,7 +116,7 @@ Keep the Pi in a network that you trust, and open no way to it from the internet
 | [src/pi/net.cpp](src/pi/net.cpp), [wifi.cpp](src/pi/wifi.cpp), [web.cpp](src/pi/web.cpp), [remote.cpp](src/pi/remote.cpp), [src/core/ssh.c](src/core/ssh.c) | cable, air, the page, and ssh |
 | [src/pi/update.cpp](src/pi/update.cpp), [leave.S](src/pi/leave.S), [tools/update.sh](tools/update.sh) | a new system over ssh: into the memory, from there onto the card, and back |
 | [src/pi/shell.cpp](src/pi/shell.cpp), [screen.cpp](src/pi/screen.cpp), [card.cpp](src/pi/card.cpp), [log.cpp](src/pi/log.cpp) | shell, monitor, SD card, log |
-| [src/pi/times.cpp](src/pi/times.cpp), [bench.cpp](src/pi/bench.cpp), [tools/measure.py](tools/measure.py) | how long everything takes |
+| [src/pi/times.cpp](src/pi/times.cpp), [bench.cpp](src/pi/bench.cpp), [tools/measure.py](tools/measure.py), [board-numbers.py](tools/board-numbers.py) | how long everything takes |
 | [src/core/loops.h](src/core/loops.h), [src/pi/loops.cpp](src/pi/loops.cpp), [tools/a53-order.py](tools/a53-order.py) | loops that exist twice: as always, and in an order of instructions for the Cortex-A53 of the 3 A+. The one for the matrices of speech to text exists a third time, for the same processor. The Pi tries them at its start and takes a new one only if it is clearly faster and gives the same result |
 | [src/pi/gpu.cpp](src/pi/gpu.cpp), [src/core/v3d.c](src/core/v3d.c), [tools/gpu-check.py](tools/gpu-check.py) | two tests of the graphics hardware, and a model of it after Broadcom's guide that checks one of them. The picture does not use it |
 | [src/core/](src/core) | everything that knows nothing about the Pi. The web version has the same files |
