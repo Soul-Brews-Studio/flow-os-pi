@@ -21,7 +21,8 @@ and a Raspberry Pi 3 Model A+.
 7. On the computer whose key is in `flow.txt`: `ssh ADDRESS`, and `yes` the first time. Type `mem`, `mic`, `times`, then `exit`.
 8. There, in the folder of this project: `tools/measure.py ADDRESS 3`. Say the same sentence now and then. After three minutes it prints a table and what to try next.
 9. `ssh ADDRESS log > log.txt` keeps the log. Without a network: a photo of the screen after F1 on a USB keyboard.
-10. To switch it off, pull the plug. If there is more time: be quiet, and `tools/board-numbers.py first-run ssh ADDRESS` asks for all other numbers, in about six minutes.
+10. To switch it off, pull the plug. If there is more time: be quiet, and `tools/board-numbers.py first-run ssh ADDRESS` asks for all other numbers. How long that
+    takes on a real board nobody knows yet: some minutes, perhaps ten.
 
 | The second line says | Means |
 |---|---|
@@ -79,7 +80,7 @@ the log. If another line comes after it, the log goes on, and the last line says
 1. **Log: `screen: 1280x720, 3 pages, monitor with 60 Hz`.** "1 pages" means that it will flicker. Black bars at the sides are normal. Blue and gold
    exchanged: the order of the colours is wrong.
    Before it `screen: 16683 us for a turn of the monitor. Line counter 1 says when one begins, 750 lines each`: the Pi sees where the monitor is. If it says `The clock says when
-   one begins`, all goes well, too, but about once a minute a picture stays one turn too long.
+   one begins`, all goes well, too, but once in some minutes a picture may stay one turn too long.
    `screen: the firmware does not show another page`: the picture goes on, but it may look torn.
 2. **`ps` and `mem` in the shell**, at once and again after 10 minutes. Coarse and below 1500 MHz (3 A+: 1200): too warm, or a weak power supply; the
    log says which. Coarse from the start: normal on a 3 A+; on a Pi 4 the memory is slower than we thought.

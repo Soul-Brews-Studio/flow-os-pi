@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""board-numbers.py FOLDER COMMAND...: asks a real Pi over ssh for everything that says how fast it is, in about six minutes. COMMAND opens a shell on the Pi, for example
+"""board-numbers.py FOLDER COMMAND...: asks a real Pi over ssh for everything that says how fast it is. That takes some minutes, perhaps ten. COMMAND opens a shell on the Pi, for example
 
     tools/board-numbers.py first-run ssh 192.168.1.50
 
