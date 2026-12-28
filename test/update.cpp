@@ -97,7 +97,6 @@ static bool errand;                                            // the picture st
 bool cores_asked(void) { return errand; }
 [[noreturn]] void restart(void) { longjmp(power, RESTARTED); }
 static int goodbyes;
-CSpinLock firmware_lock;
 
 uint32_t now(void) { return (uint32_t)(us / 1000); }
 uint32_t ago(uint32_t when) { return now() - when; }

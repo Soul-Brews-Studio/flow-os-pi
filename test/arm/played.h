@@ -16,7 +16,7 @@
 #include <stdint.h>
 #include <string.h>
 
-enum { CORES = 4, TASK_LEVEL = 0, IRQ_LEVEL = 1, IPI_USER = 10, HEAP_LOW = 0 };
+enum { CORES = 4, IRQ_LEVEL = 1, IPI_USER = 10, HEAP_LOW = 0 };
 class CSpinLock { public: CSpinLock(unsigned = IRQ_LEVEL) { } void Acquire(void) { } void Release(void) { } };
 class CTask { public: CTask(unsigned = 0) { } virtual ~CTask(void) { } virtual void Run(void) { } void SetName(const char *) { } };
 class CMemorySystem { public: static CMemorySystem *Get(void) { static CMemorySystem it; return &it; } size_t GetHeapFreeSpace(int) const { return 100 << 20; } };

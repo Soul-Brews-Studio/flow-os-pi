@@ -6,13 +6,11 @@
 #include <circle/bcm2835.h>
 #include <circle/bcmpropertytags.h>
 #include <circle/memio.h>
-#include <circle/synchronize.h>
 #include <circle/translationtable64.h>
 #include <math.h>
 #include <string.h>
 
 struct screen screen;
-CSpinLock firmware_lock(TASK_LEVEL);
 static uintptr_t memory;                                       // of the pages, one after the other
 
 static bool ask(int w, int h, int pages)
@@ -28,7 +26,6 @@ static bool ask(int w, int h, int pages)
         0x40008, 4, 0, 0,                                      // 32: the pitch
     };
     CBcmPropertyTags firmware;
-    alone me(firmware_lock);
     if (!firmware.GetTags(m, sizeof m)) return false;
     uintptr_t at = m[30] & 0x3FFFFFFF;                         // as the ARM sees it
     size_t size = m[31], pitch = m[35];
@@ -106,10 +103,7 @@ static void ask_monitor(void)
     for (int i = 0; i < TIMES; i++) {
         uint32_t m[] = { 0x4800e, 4, 4, 0 };
         CBcmPropertyTags firmware;
-        firmware_lock.Acquire();
-        const bool good = firmware.GetTags(m, sizeof m);
-        firmware_lock.Release();
-        if (!good) return;
+        if (!firmware.GetTags(m, sizeof m)) return;
         at[i] = clock_us();
         if (i == 1 && (at[1] - at[0] < 1000 || at[1] - at[0] > 100000)) return;        // it does not wait
         if (i && at[i] - at[i - 1] < least_us) least_us = at[i] - at[i - 1];
@@ -185,9 +179,7 @@ bool screen_flip(int page)
     if (screen.pages < 2) return true;
     uint32_t m[] = { 0x48009, 8, 8, 0, (uint32_t)(page * screen.h) };
     CBcmPropertyTags firmware;
-    firmware_lock.Acquire();
     const bool good = firmware.GetTags(m, sizeof m);
-    firmware_lock.Release();
     static bool told;
     if (!good && !told) told = true, say("screen: the firmware does not show another page. Each picture gets drawn where the monitor shows it, and may look torn");
     return good;

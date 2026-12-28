@@ -283,7 +283,7 @@ MAIN = r"""
 #include <stdio.h>
 #include <gpu.cpp>
 int (*fake_ask)(uint32_t *, unsigned); uint32_t (*fake_read)(uint32_t); void (*fake_write)(uint32_t, uint32_t);
-struct screen screen; CSpinLock firmware_lock; static uint64_t us;
+struct screen screen; static uint64_t us;
 uint64_t clock_us(void) { return us += 7; }
 uint32_t now(void) { return us / 1000; }
 void let_others(unsigned ms) { us += ms * 1000; }

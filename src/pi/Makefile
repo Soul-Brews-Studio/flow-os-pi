@@ -24,6 +24,9 @@ endif
 # For update.cpp: all cores begin in leave.S
 LDFLAGS += --wrap=_start_secondary
 
+# For main.cpp: one question to the firmware at a time. CBcmPropertyTags::GetTags and GetTag, as the compiler names them
+LDFLAGS += --wrap=_ZN16CBcmPropertyTags7GetTagsEPvj --wrap=_ZN16CBcmPropertyTags6GetTagEjPvjj
+
 # Another Circle, another tool box or other flags here: everything is compiled anew. The lists of headers (*.d) do not notice that, they name the folder of
 # the old one
 MADE_WITH ?= $(CIRCLEHOME)

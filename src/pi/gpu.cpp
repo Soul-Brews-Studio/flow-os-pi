@@ -23,7 +23,6 @@ static bool ask(uint32_t what, uint32_t *to, unsigned words, unsigned *bytes = N
     memcpy(m + 3, to, words * 4);
     CBcmPropertyTags firmware;
     if (bytes) *bytes = 0;
-    alone me(firmware_lock);
     if (!firmware.GetTags(m, (3 + words) * 4)) return false;
     memcpy(to, m + 3, words * 4);
     if (bytes && m[2] & 0x80000000) *bytes = m[2] & 0x7fffffff;

@@ -100,6 +100,24 @@ static volatile unsigned weak, hot;                            // how often it w
 int temperature(void) { return degrees; }
 int clock_mhz(void) { return mhz; }
 
+// One question to the firmware at a time, whoever asks: core 1 turns the pages while core 0 starts USB and the network, or wants to know how warm it is. The
+// linker leads all calls from other files to here (--wrap in the Makefile), those inside of Circle, too. Some answers take until the monitor begins a turn
+static CSpinLock one_question(TASK_LEVEL);
+extern "C" {
+boolean __real__ZN16CBcmPropertyTags7GetTagsEPvj(CBcmPropertyTags *, void *, unsigned);
+boolean __wrap__ZN16CBcmPropertyTags7GetTagsEPvj(CBcmPropertyTags *firmware, void *tags, unsigned size)
+{
+    alone me(one_question);
+    return __real__ZN16CBcmPropertyTags7GetTagsEPvj(firmware, tags, size);
+}
+boolean __real__ZN16CBcmPropertyTags6GetTagEjPvjj(CBcmPropertyTags *, u32, void *, unsigned, unsigned);
+boolean __wrap__ZN16CBcmPropertyTags6GetTagEjPvjj(CBcmPropertyTags *firmware, u32 what, void *tag, unsigned size, unsigned asked)
+{
+    alone me(one_question);
+    return __real__ZN16CBcmPropertyTags6GetTagEjPvjj(firmware, what, tag, size, asked);
+}
+}
+
 // The firmware also slows it down when the power supply is too weak. Nothing else tells that to anybody
 static void ask_speed(void)
 {
@@ -109,11 +127,7 @@ static void ask_speed(void)
         0x30046, 4, 4, 0xffff,                                 // 5: what has held it back since the last question
     };
     CBcmPropertyTags firmware;
-    firmware_lock.Acquire();
-    degrees = (int)CCPUThrottle::Get()->GetTemperature();
-    const bool good = firmware.GetTags(m, sizeof m);
-    firmware_lock.Release();
-    if (!good) return;
+    if (!firmware.GetTags(m, sizeof m)) return;
     if (m[2] & 0x80000000) mhz = (int)((m[4] + 500000) / 1000000);
     uint32_t why = m[7] & 0x80000000 ? (m[8] | m[8] >> 16) & 15 : 0;                    // 1: the voltage. 2, 4 or 8 without it: heat
     why = why & 1 ? 1 : why ? 2 : 0;
@@ -126,15 +140,24 @@ static void ask_speed(void)
 
 struct processor processor(bool ask)
 {
-    if (ask) ask_speed();
+    if (ask) degrees = (int)CCPUThrottle::Get()->GetTemperature(), ask_speed();
     return { mhz, degrees, weak, hot };
 }
 
 class Watch : public CTask
 {
 public:
-    Watch(void) { SetName("watch"); }
-    void Run(void) override { for (;; let_others(4000)) ask_speed(); }
+    Watch(CCPUThrottle *t) : throttle(t) { SetName("watch"); }
+    void Run(void) override
+    {
+        for (;; let_others(4000)) {
+            degrees = (int)throttle->GetTemperature();
+            ask_speed();
+        }
+    }
+
+private:
+    CCPUThrottle *throttle;
 };
 
 int main(void)
@@ -180,7 +203,7 @@ int main(void)
     net_start();
     wifi_start();
     speech_start();
-    new Watch;
+    new Watch(&speed);
     new Rest;
     for (;;) scheduler.Sleep(1000);
 }
