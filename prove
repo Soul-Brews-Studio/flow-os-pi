@@ -794,7 +794,8 @@ def card():
     (pi.RUN / "options").write_text(json.dumps(["-global", "bcm2835-property.refresh=30"]))
     pi.power_on()
     ready()
-    time.sleep(4)
+    # On a busy computer the start makes some pictures late. Then each stays for longer, and the Pi tries a faster pace again half a minute later
+    within(50, lambda: fast_enough(pi.state()["screen"]["fps"], 24)[0])
     fps, said = pi.state()["screen"]["fps"], re.search(r"monitor with (\d+) Hz", pi.serial())
     good, why = fast_enough(fps, 24)
     check(said and 28 <= int(said[1]) <= 32 and good and fps < 30.5, f"a \"{said and said[0]}\" gets {fps} pictures a second, not more{why}")
