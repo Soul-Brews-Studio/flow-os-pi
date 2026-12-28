@@ -155,6 +155,8 @@ struct ears {
     float progress;                                            // for others: the same as part of 1
     uint64_t ticket;                                           // of ears_help
     int32_t left;                                              // pieces that are not done
+    bool stop;                                                 // nobody wants the text any more
+    uint32_t seen;                                             // see ears_seen
 };
 
 #endif

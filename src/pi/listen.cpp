@@ -39,12 +39,13 @@ static volatile bool on;
 
 static struct spoken kept[KEPT];
 static unsigned phrases;                                       // so many since the start. This is also the number of the newest
+static uint32_t seen;                                          // see struct speech
 static volatile bool changed;                                  // the page on the screen does not show the newest state
 
 struct speech speech(void)
 {
     struct speech s = { };
-    s.on = on, s.phrases = phrases, s.writers = writers;
+    s.on = on, s.phrases = phrases, s.seen = seen, s.writers = writers;
     for (int i = 0; i < writers; i++) {
         text(s.by[i].name, sizeof s.by[i].name, "%s", writer[i].name);
         s.by[i].written = writer[i].written, s.by[i].failed = writer[i].failed, s.by[i].lost = writer[i].lost, s.by[i].ms = writer[i].ms;
@@ -82,18 +83,52 @@ static void tell(struct writer *w, unsigned number, enum said_state state, int p
     changed = true;
 }
 
-static void hand_out(const int16_t *sound, int samples)
+// ---- the Pi begins in the pause already
+
+// A phrase is over after 600 ms of silence, but after 300 it very probably is (phrase.h). If the Pi has nothing else to do it begins then,
+// with a copy: the guess. It stands in "now" of its writer, without a number, so nobody hears of it. If the phrase ends with the same
+// samples it gets its number, and else, when somebody goes on speaking, it was in vain. The computers in the network get no guesses
+static struct ears *ears;
+static struct writer *pi;                                      // the one with the model on the card, or NULL
+static volatile bool idle;                                     // it waits for work
+static volatile bool guess;                                    // it has a guess, and nobody knows yet if it is right
+static uint64_t guess_first;                                   // where its sound begins
+
+static bool guess_fits(const struct phrase *p) { return guess && p->samples == pi->now.samples && p->first == guess_first; }
+
+static void guess_wrong(void)
+{
+    if (!guess) return;
+    guess = false;
+    if (idle) return;                                          // it has not even begun
+    ears_stop(ears);
+    times_guess(false);
+}
+
+static void guess_look(const struct phrase *p, const int16_t *sound)       // whenever the phrase has grown
+{
+    if (!guess_fits(p)) guess_wrong();
+    if (guess || !idle || p->silent < PHRASE_AFTER || pi->now.number || pi->next.number) return;
+    memcpy(pi->now.sound, sound, (size_t)p->samples * sizeof *sound);
+    pi->now.samples = p->samples, guess_first = p->first;
+    guess = true;
+}
+
+static void hand_out(const struct phrase *p, const int16_t *sound, uint32_t ended)     // ended: when the last word was over
 {
     struct spoken *k = &kept[++phrases % KEPT];
     memset(k, 0, sizeof *k);
-    k->number = phrases, k->ended = now(), k->seconds = (float)samples / PHRASE_RATE;
+    k->number = phrases, k->ended = ended, k->seconds = (float)p->samples / PHRASE_RATE;
+    const bool right = guess_fits(p);
+    if (!right) guess_wrong();
     for (struct writer *w = writer; w < writer + writers; w++) {
-        struct job *j = &w->next;
+        struct job *j = right && w == pi ? &w->now : &w->next;
         if (j->number) w->lost++, tell(w, j->number, SAID_FAILED, 0, "(no time for this one)");
-        memcpy(j->sound, sound, (size_t)samples * sizeof *sound);
-        j->samples = samples, j->number = phrases, j->ended = now();
+        if (j == &w->next) memcpy(j->sound, sound, (size_t)p->samples * sizeof *sound);
+        j->samples = p->samples, j->ended = ended, j->number = phrases;
         k->by[w - writer].part = -1;
     }
+    if (right) guess = false, times_guess(true);
     changed = true;
 }
 
@@ -118,11 +153,19 @@ static void end(struct writer *w, const char *what, const char *trouble)
 
 // ---- the model on the card
 
-static struct ears *ears;
 static bool thinks;
 
 bool speech_thinks(void) { return __atomic_load_n(&thinks, __ATOMIC_ACQUIRE); }
-bool speech_piece(void) { return ears_help(ears); }
+bool speech_piece(void)
+{
+    const uint64_t start = clock_us();
+    const int kind = ears_kind(ears);
+    pmu_from();
+    if (!ears_help(ears)) return false;
+    pmu_to(PMU_HEAR + kind);
+    times_hear((uint32_t)(clock_us() - start));
+    return true;
+}
 
 static void of_no_use(const char *name, const char *why) { say("speech: %s on the card is of no use: %s", name, why); }
 
@@ -164,44 +207,67 @@ public:
     Ears(struct writer *w) : me(w) { SetName("ears"); }
     void Run(void) override
     {
-        static char words[sizeof writing::text];
         // The chip for Wi-Fi reads its program from the same card in more than 500 small pieces, and waits for one of ours each time
         for (uint32_t since = now(); !strcmp(wifi_air().state, "STARTS") && ago(since) < 30000; ) let_others(50);
         load_ears();                                           // takes seconds. Until then the newest phrase waits, and the computers write already
+        if (ears) {
+            ears_prepare(ears);
+            work();
+        }
         for (;;) {
-            begin(me);
             if (!ears) {
+                begin(me);
                 end(me, "", "its model is of no use");
                 continue;
             }
+            me->now.number = 0;
+            for (idle = true; !guess && !me->now.number && !me->next.number; ) let_others(5);
+            idle = false;
+            if (!guess && !me->now.number) begin(me);          // else it is there already
+            const uint32_t begun = now();
             ears_hear(ears, me->now.sound, me->now.samples);
-            __atomic_store_n(&thinks, true, __ATOMIC_RELEASE);
-            cores_call();
-            uint32_t told = now();
-            // This core helps as well, if nobody has to wait for long: the network, the shells ... Without a picture no other core is awake
-            for (bool helps = true; ears_done(ears) < 1; ) {
-                const uint64_t start = clock_us();
-                if (helps) ears_help(ears);
-                if (screen.w && clock_us() - start > SPEECH_PIECE) helps = false;
-                if (helps) {
-                    awake stay;
-                    let_others();
-                } else {
-                    let_others(10);
-                }
-                if (ago(told) < 200) continue;
-                told = now();
-                ears_text(ears, words, sizeof words);
-                tell(me, me->now.number, SAID_WAITS, (int)(ears_done(ears) * 1000), words);
-            }
-            __atomic_store_n(&thinks, false, __ATOMIC_RELEASE);
+            work();
+            const uint32_t done = now();
             ears_text(ears, words, sizeof words);
             ears_tidy(words);
+            while (guess) let_others(5);                       // the text is there, but somebody may go on speaking
+            if (!me->now.number) continue;                     // and so it was
+            seen += ears_seen(ears);
+            times_phrase(begun - me->now.ended, done - begun);
             end(me, words, NULL);
         }
     }
 
 private:
+    void work(void)                                            // until ears_done
+    {
+        __atomic_store_n(&thinks, true, __ATOMIC_RELEASE);
+        cores_call();
+        uint32_t told = now();
+        // This core helps as well, but nobody may have to wait for long: the network, the shells ... After a piece that took too long it leaves
+        // out a few, and more of them if the next one is no better. Without a picture no other core is awake
+        for (int skip = 0, most = 2; ears_done(ears) < 1; ) {
+            if (skip) {
+                skip--;
+                let_others(10);
+            } else {
+                const uint64_t start = clock_us();
+                speech_piece();
+                const bool slow = screen.w && clock_us() - start > SPEECH_PIECE;
+                if (slow) skip = most, most = least(2 * most, 64);
+                else most = 2;
+                awake stay;
+                let_others();
+            }
+            if (!me->now.number || ago(told) < 200) continue;  // of a guess nobody hears anything
+            told = now();
+            ears_text(ears, words, sizeof words);
+            tell(me, me->now.number, SAID_WAITS, (int)(ears_done(ears) * 1000), words);
+        }
+        __atomic_store_n(&thinks, false, __ATOMIC_RELEASE);
+    }
+
+    static inline char words[sizeof writing::text];
     struct writer *me;
 };
 
@@ -357,6 +423,7 @@ static unsigned cut_rate;                                      // for this one t
 static volatile bool reads;                                    // a file, and not the microphone
 static volatile bool stops;                                    // that: somebody said "speech off" meanwhile
 static bool ready;                                             // there are writers, and room for a phrase
+static uint32_t behind;                                        // ms: so much older than now is the microphone's sound that gets heard
 static class Shell *asks;                                      // the one that wants to hear a file. The others have to wait
 static void (*shows)(class Shell *, unsigned number);          // its function for a phrase that is written down
 static bool (*gone)(class Shell *);                            // and: is nobody there any more in this shell?
@@ -364,7 +431,7 @@ static bool (*gone)(class Shell *);                            // and: is nobody
 static void phrase_ready(void)
 {
     if (reads && (stops || gone(asks))) return;
-    hand_out(room, cutter.samples);
+    hand_out(&cutter, room, reads ? now() : now() - behind - (uint32_t)cutter.ended);      // a file has no clock
     if (!reads) return;
     for (int i = 0; i < writers && !gone(asks); )              // a file has time: until everybody has written it down
         if (writer[i].now.number || writer[i].next.number) let_others(20), i = 0;
@@ -375,7 +442,11 @@ static void phrase_ready(void)
 static void hear(const int16_t (*from)[2], int n)
 {
     for (int used; n > 0; from += used, n -= used)
-        if (phrase_hear(&cutter, from, n, &used) == PHRASE_READY) phrase_ready();
+        switch (phrase_hear(&cutter, from, n, &used)) {
+        case PHRASE_READY: phrase_ready(); break;
+        case PHRASE_GROWS: if (!reads) guess_look(&cutter, room); break;                   // a file does not pause: nothing to win there
+        default: break;
+        }
 }
 
 static void hear_end(void)
@@ -383,6 +454,7 @@ static void hear_end(void)
     const bool more = cut_rate;
     cut_rate = 0;
     if (more && phrase_end(&cutter) == PHRASE_READY && (on || reads)) phrase_ready();
+    guess_wrong();                                             // if it still is one
 }
 
 static bool hears(unsigned rate)                               // all that a microphone may have, see mic.cpp
@@ -401,6 +473,7 @@ void speech_turn(bool to)
     on = to && ready;
     if (on) return;
     stops = true;
+    guess_wrong();
     for (struct writer *w = writer; w < writer + writers; w++) {                       // nobody gets what has not left yet
         if (!w->next.number) continue;
         w->lost++;
@@ -473,7 +546,7 @@ public:
     {
         if (card_file("ears.bin")) {
             struct writer *w = new_writer("Pi");
-            if (w) new Ears(w);
+            if (w) new Ears(pi = w);
         }
         for (const struct recipient &r : settings.send_to) {
             struct writer *w = *r.name ? new_writer(r.name) : NULL;
@@ -507,6 +580,7 @@ public:
                     at = newest;
                     break;
                 }
+                behind = (uint32_t)((mic_frames() - at - n) * 1000 / m.rate);
                 hear(some, (int)n);
                 at += n;
                 if (++turns > (mic_frames() - at) * 8 / m.rate) turns = 0, let_others();     // the more of it waits, the more at once

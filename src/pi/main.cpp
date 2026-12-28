@@ -91,6 +91,7 @@ public:
 // ---- the temperature. From 80 degrees on the firmware slows the processor down by itself, in small steps
 
 static int degrees, mhz;
+static volatile unsigned weak, hot;                            // how often it was held back
 int temperature(void) { return degrees; }
 int clock_mhz(void) { return mhz; }
 
@@ -110,6 +111,14 @@ static void ask_speed(void)
     if (why & ~told & 1) say("power: too little voltage. The processor gets slower, and the picture coarser. It needs a power supply with %s", BOARD_POWER);
     if (why & ~told & 2) say("processor: %d degrees are too hot, it runs with %d MHz now. It needs a heat sink or a small fan", degrees, mhz);
     told |= why;                                               // once is enough
+    if (why & 1) weak = weak + 1;
+    if (why & 2) hot = hot + 1;
+}
+
+struct processor processor(bool ask)
+{
+    if (ask) degrees = (int)CCPUThrottle::Get()->GetTemperature(), ask_speed();
+    return { mhz, degrees, weak, hot };
 }
 
 class Watch : public CTask
@@ -157,6 +166,7 @@ int main(void)
     options.SetUSBFullSpeed();                                 // no hub has to translate then, which a microphone would not survive here
 #endif
 
+    loops_start();
     if (screen_open(settings.width, settings.height)) {
         shell_start(NULL);
         cores_start();

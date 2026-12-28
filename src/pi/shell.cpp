@@ -1,6 +1,7 @@
 // The shell: a line of words, and an answer. It runs at the serial port, on the screen with a USB keyboard (F1), and once for everybody who
 // comes in with ssh (remote.cpp). All of them show the log, too.
 #include "shell.h"
+#include "../core/loops.h"
 #include <circle/memory.h>
 #include <circle/sched/scheduler.h>
 #include <circle/serial.h>
@@ -143,9 +144,10 @@ static void show_log(Shell *s, char **)
 
 static void show_state(Shell *s, char **)
 {
-    static char all[4000];
-    state(all, sizeof all);
-    s->print("%s\n", all);
+    static char all[8000];
+    const int n = state(all, sizeof all);
+    for (int i = 0; i < n; i += 2000) s->print("%.*s", n - i < 2000 ? n - i : 2000, all + i);              // print() has room for 4200
+    s->print("\n");
 }
 
 static bool put(FIL *f, const void *from, size_t n)
@@ -255,6 +257,15 @@ static void set_bars(Shell *s, char **w) { choice(s, w, "in", "out", &look.outwa
 static void set_text(Shell *s, char **w) { choice(s, w, "off", "on", &look.words); }
 static void set_power(Shell *s, char **w) { choice(s, w, "off", "on", &look.power); }
 
+// For a film in slow motion. A page that changes while the monitor is in the middle of a picture breaks the bar into two. LATE asks for the page
+// so many hundredths of a turn after its beginning: then a break says that the firmware does not wait for the end of a picture
+static void set_bar(Shell *s, char **w)
+{
+    int late = 0;
+    if (*w[2] && !number_read(w[2], 0, 80, &late)) return s->print("bar on LATE, from 0 to 80 hundredths of a turn, for example: bar on 50\n");
+    if (choice(s, w, "off", "on", &look.bar)) look.late = look.bar ? late : 0;
+}
+
 static void set_speech(Shell *s, char **w)
 {
     volatile bool on = speech().on;
@@ -288,6 +299,61 @@ static void crash(Shell *, char **)
     *(volatile int *)0xDEAD00000000 = 1;                       // there is no such memory
 }
 
+static double ms(const struct spent &s) { return s.n ? (double)s.us / s.n / 1000 : 0; }
+
+static void show_times(Shell *s, char **w)
+{
+    static const char *const step_name[FLOW_STEPS] = { "step 1, rim and bars", "step 2, soft parts", "step 3, pixels, text" };
+    if (!strcmp(w[1], "new")) return times_new();
+    if (*w[1]) return s->print("times, or: times new\n");
+    const struct times all = times();
+    s->print("counted for %u s. ms, on average and the longest\n", times_since() / 1000);
+    for (int kind = 0; kind < TIMES_KINDS; kind++) {
+        const struct times t = times(kind);
+        const unsigned n = t.picture.n;
+        s->print("%s: %u pictures\n", kind == TIMES_QUIET ? "no phrase to write down" : "while a phrase gets written down, by core 3", n);
+        if (!n) continue;
+        double steps = 0;
+        s->print("  %-22s%8.3f%9.3f\n", "a picture", ms(t.picture), t.picture.most / 1000.);
+        for (const struct spent &step : t.step) steps += (double)step.us / 1000 / n;
+        s->print("  %-22s%8.3f\n", "= sound, words", ms(t.picture) - steps);
+        for (int step = 0; step < FLOW_STEPS; step++) {
+            s->print("  + %-20s%8.3f%9.3f   of it work on core", step_name[step], ms(t.step[step]), t.step[step].most / 1000.);
+            for (int core = 1; core < CORES; core++) s->print("%s %d: %.3f", core > 1 ? "," : "", core, (double)t.draw[core][step].us / 1000 / n);
+            s->print("\n");
+        }
+    }
+    s->print("%-24s%8.3f%9.3f   (%u of them)\n", "the page gets shown", ms(all.flip), all.flip.most / 1000., all.flip.n);
+    s->print("turns of the monitor that a picture stayed (now it should be %d):", picture().turns);
+    for (int i = 0; i < TIMES_HELD; i++) s->print("%s %d%s: %u", i ? "," : "", i, i == TIMES_HELD - 1 ? " or more" : "", all.held[i]);
+    s->print(". %u came at another turn than planned", picture().odd);
+    if (screen.turn) s->print("   (a turn: %.2f ms)", screen.turn / 1000.);
+    s->print("\nphrases written down: %u", all.phrases);
+    if (all.phrases) s->print(". The last one began %u ms after its last word and took %u ms; pieces done by core 0: %u, 1: %u, 2: %u, 3: %u", all.waited_ms, all.worked_ms, all.phrase_pieces[0], all.phrase_pieces[1],
+                              all.phrase_pieces[2], all.phrase_pieces[3]);
+    if (all.guesses_right + all.guesses_wrong) s->print(". Begun in a pause: %u, in vain: %u", all.guesses_right + all.guesses_wrong, all.guesses_wrong);
+    s->print("\n");
+    for (int core = 0; core < CORES; core++)
+        if (all.hear[core].n) s->print("  core %d: %u pieces of speech, %.3f ms each, the longest %.3f\n", core, all.hear[core].n, ms(all.hear[core]), all.hear[core].most / 1000.);
+    const struct processor p = processor();
+    s->print("processor: %d MHz, %d degrees, held back %u times for the voltage, %u times for the heat\n", p.mhz, p.degrees, p.weak, p.hot);
+}
+
+static void loops(Shell *s, char **w)
+{
+    const char *const way[] = { "auto", "old", "new" };
+    int to = -1;
+    if (*w[1]) {
+        for (int i = 0; i < 3; i++)
+            if (!strcmp(w[1], way[i])) to = i;
+        if (to < 0) return s->print("loops auto, or: loops old, or: loops new\n");
+        loops_take(to - 1);
+    }
+    const struct race *r;
+    for (int i = 0; (r = loops_race(i)); i++) s->print("%-7s as always %u us, for a Cortex-A53 %u us, chosen at the start: %s%s\n", r->name, r->us[0], r->us[1], r->way ? "new" : "old", r->same ? "" : ", OTHER RESULTS");
+    if (to >= 0) s->print("from now on: %s\n", to ? to == 1 ? "all as always" : "all for a Cortex-A53" : "what was chosen at the start");
+}
+
 static const struct command { const char *name, *words, *what; void (*run)(Shell *s, char **words); } commands[] = {
     { "help", "", "this list", help },
     { "look", "porthole|voice", "how the orb looks (key V)", set_look },
@@ -307,11 +373,18 @@ static const struct command { const char *name, *words, *what; void (*run)(Shell
     { "cat", "FILE", "shows one", cat },
     { "ps", "", "who does what", ps },
     { "mem", "", "memory, temperature", mem },
+    { "times", "[new]", "how fast everything really is; new: counts from now on", show_times },
     { "state", "", "everything, as one line of JSON; also at http://ADDRESS/state", show_state },
     { "log", "", "what happened", show_log },
     { "exit", "", "ends this shell, if you came with ssh (or Ctrl-D)", leave },
     { "reboot", "", "starts again", again },
+    { "layer", "[off]", "tries whether the display hardware enlarges a small picture over ours, for a minute", gpu_layer },
+    { "gpu", "", "tries whether the 3D part of a Raspberry Pi 3 draws for us, and how fast", gpu_probe },
     { "crash", "", "breaks the system, to see what it looks like. Only the power switch helps after that", crash },
+    { "loops", "[auto|old|new]", "which loops suit this processor, and how fast each one was at the start", loops },
+    { "bench", "flow|ears FILE", "the same work again and again, to compare versions", bench },
+    { "pmu", "[off]", "counts inside of the processor from now on; again: shows it", pmu },
+    { "bar", "on [LATE]|off", "a white bar that moves by the same step in each turn of the monitor, to film it", set_bar },
 };
 
 static void help(Shell *s, char **)

@@ -38,6 +38,36 @@ static void add_link(struct json *j, const struct link *l)
     add(j, "\"there\":%s,\"up\":%s,\"address\":\"%s\",\"mac\":\"%s\"", yes(l->there), yes(l->up), l->address, l->mac);
 }
 
+static void add_spent(struct json *j, const char *name, const struct spent &s)
+{
+    add(j, "\"%s\":{\"n\":%u,\"ms\":%.3f,\"most\":%.3f}", name, s.n, s.n ? (double)s.us / s.n / 1000 : 0., s.most / 1000.);
+}
+
+static void add_times(struct json *j)                          // the command "times" shows the same
+{
+    const struct times all = times();
+    add(j, ",\"times\":{\"seconds\":%.1f", times_since() / 1000.);
+    for (int kind = 0; kind < TIMES_KINDS; kind++) {
+        const struct times t = times(kind);
+        const double n = t.picture.n ? t.picture.n * 1000. : 1;
+        add(j, ",\"%s\":{", kind == TIMES_QUIET ? "quiet" : "writing");
+        add_spent(j, "picture", t.picture);
+        for (int step = 0; step < FLOW_STEPS; step++) {
+            add(j, ",\"step%d\":{\"ms\":%.3f,\"most\":%.3f,\"cores\":[", step + 1, (double)t.step[step].us / n, t.step[step].most / 1000.);
+            for (int core = 0; core < CORES; core++) add(j, "%s%.3f", core ? "," : "", (double)t.draw[core][step].us / n);       // ms of a picture
+            add(j, "]}");
+        }
+        add(j, "}");
+    }
+    add(j, ",");
+    add_spent(j, "flip", all.flip);
+    add(j, ",\"held\":[");
+    for (int i = 0; i < TIMES_HELD; i++) add(j, "%s%u", i ? "," : "", all.held[i]);
+    add(j, "],\"phrase\":{\"n\":%u,\"waited\":%u,\"worked\":%u,\"pieces\":[", all.phrases, all.waited_ms, all.worked_ms);
+    for (int core = 0; core < CORES; core++) add(j, "%s%u", core ? "," : "", all.phrase_pieces[core]);
+    add(j, "]}}");
+}
+
 int state(char *to, size_t size)
 {
     struct json j = { to, size, 0 };
@@ -53,8 +83,8 @@ int state(char *to, size_t size)
     add(&j, "{\"system\":\"" SYSTEM "\",\"version\":\"" VERSION "\",\"board\":\"%s\",\"up\":%u.%u,\"temperature\":%d,\"memory_mb\":{\"all\":%u,\"free\":%u}", CMachineInfo::Get()->GetMachineName(), ms / 1000, ms / 100 % 10,
         temperature(), (unsigned)(CMemorySystem::Get()->GetMemSize() >> 20), (unsigned)(CMemorySystem::Get()->GetHeapFreeSpace(HEAP_ANY) >> 20));
     add(&j, ",\"card\":{\"works\":%s,\"mb\":%u,\"free\":%u}", yes(card_works()), mb, free_mb);
-    add(&j, ",\"screen\":{\"width\":%d,\"height\":%d,\"pages\":%d,\"fps\":%.1f,\"ms\":%.1f,\"cell\":%d,\"frames\":%u}", screen.w, screen.h,
-        screen.pages, p.fps, p.ms, p.cell, p.frames);
+    add(&j, ",\"screen\":{\"width\":%d,\"height\":%d,\"pages\":%d,\"fps\":%.1f,\"ms\":%.1f,\"cell\":%d,\"frames\":%u,\"turns\":%d,\"odd\":%u}", screen.w, screen.h,
+        screen.pages, p.fps, p.ms, p.cell, p.frames, p.turns, p.odd);
     add(&j, ",\"look\":{\"voice\":%s,\"outward\":%s,\"text\":%s,\"console\":%s,\"power\":%s}", yes(look.voice), yes(look.outward),
         yes(look.words), yes(look.console), yes(look.power));
     add(&j, ",\"sound\":{\"level\":%.3f,\"peak\":%.3f,\"bass\":%.3f,\"voice\":%.3f,\"peak_hz\":%.1f,\"speaking\":%s}", p.sound.level,
@@ -88,6 +118,10 @@ int state(char *to, size_t size)
         if (i) add(&j, ",");
         quoted(&j, devices[i]);
     }
-    add(&j, "]}");
+    const struct processor chip = processor();
+    add(&j, "],\"processor\":{\"mhz\":%d,\"weak\":%u,\"hot\":%u},\"monitor\":{\"turn\":%.3f,\"wanted\":%d}", chip.mhz, chip.weak, chip.hot, screen.turn / 1000.,
+        settings.fps);
+    add_times(&j);
+    add(&j, "}");
     return (int)j.n;
 }

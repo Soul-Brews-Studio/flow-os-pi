@@ -31,6 +31,10 @@ private:
     char out[4200];
 };
 
+// bench.cpp
+void bench(Shell *s, char **words);
+void pmu(Shell *s, char **words);
+
 // Somebody's terminal is at the other end, and everything goes there as a stream of bytes
 class Terminal : public Shell
 {
@@ -48,3 +52,8 @@ protected:
 private:
     char whole[220];
 };
+
+// ---- gpu.cpp: what the graphics hardware of a real Pi can do for us
+
+void gpu_layer(Shell *s, char **words);
+void gpu_probe(Shell *s, char **words);

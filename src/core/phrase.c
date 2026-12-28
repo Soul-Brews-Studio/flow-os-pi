@@ -296,8 +296,9 @@ static int left(const struct phrase *p, int at)
     return 100.0f * (float)sure * (float)before < (VAGUE + 5 * (quieter - LOWER)) * (float)surer * (float)pause ? from : 0;
 }
 
-static enum phrase_event ready(struct phrase *p)
+static enum phrase_event ready(struct phrase *p, int ended)
 {
+    p->ended = ended;
     p->next = p->samples / STEP;
     p->open = false;
     return PHRASE_READY;
@@ -314,12 +315,13 @@ static enum phrase_event step(struct phrase *p)                // 10 ms more are
     if (p->open) {
         if (p->voice[at] >= STILL) p->last = at;
         measure(p);
-        if (p->silent && p->silent >= p->pause && ((at - p->last) * 10 >= p->pause || !rises(p, at))) return ready(p);
+        if (p->silent && p->silent >= p->pause && ((at - p->last) * 10 >= p->pause || !rises(p, at))) return ready(p, p->silent);
         const int over = left(p, at);
         if (!over && p->steps < p->most) return PHRASE_GROWS;
         p->more = !over;
-        p->samples = (over ? over + AFTER + MS(150) : quietest(p)) * STEP;
-        return ready(p);
+        const int end = over ? over : quietest(p);
+        p->samples = (over ? over + AFTER + MS(150) : end) * STEP;
+        return ready(p, (p->steps - end) * 10);
     }
     int voices = 0, clear = 0, quiet = 255, begin = at;
     for (int i = 0; i <= at; i++) quiet = p->loud[i] < quiet ? p->loud[i] : quiet;
@@ -387,5 +389,5 @@ enum phrase_event phrase_hear(struct phrase *p, const int16_t (*from)[2], int fr
 enum phrase_event phrase_end(struct phrase *p)
 {
     tidy(p);
-    return p->open ? ready(p) : PHRASE_NOTHING;
+    return p->open ? ready(p, p->silent) : PHRASE_NOTHING;
 }

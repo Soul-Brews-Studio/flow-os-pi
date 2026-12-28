@@ -25,6 +25,7 @@ struct phrase {
     // GROWS: for so many ms nobody has spoken. From PHRASE_AFTER on who is in a hurry may begin with the samples so far: if READY comes
     // with the same number of them, it was all, else somebody went on speaking
     int silent;
+    int ended;                                                 // READY: so many ms ago the last word was over
     // after so many ms the phrase is over, 600 if nobody says otherwise. May be changed at any time. If something is heard just then it
     // takes up to 0.2 s more, until it is clear what that was
     int pause;

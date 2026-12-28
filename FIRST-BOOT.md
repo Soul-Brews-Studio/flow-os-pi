@@ -1,7 +1,8 @@
 # The first boot on a real Raspberry Pi
 
-Nobody has done this yet. Everything so far ran in QEMU, with a microphone, a HAT and a Wi-Fi chip that are models which we wrote ourselves. This is
-the order in which to look, and what each sign means. The same card starts a Raspberry Pi 4 Model B and a Raspberry Pi 3 Model A+.
+A 3 A+ with the ReSpeaker HAT V2.0 has started and shown the orb on 28 December 2026. All the rest has only run in QEMU, with a microphone, a HAT and a Wi-Fi
+chip that are models which we wrote ourselves. This is the order in which to look, and what each sign means. The same card starts a Raspberry Pi 4 Model B
+and a Raspberry Pi 3 Model A+.
 
 ## Before
 
@@ -34,6 +35,8 @@ A rainbow, but no line `flow-os-pi on a Raspberry Pi ..., ... MB, version ...` o
 
 1. **Log: `screen: 1280x720, 3 pages, monitor with 60 Hz`.** "1 pages" means that it will flicker. Black bars at the sides are normal. Blue and gold
    exchanged: the order of the colours is wrong.
+   Then `screen: 16683 us for a turn of the monitor. Line counter 1 says when one begins`: the Pi sees where the monitor is. If it says `The clock says when
+   one begins`, all goes well, too, but about once a minute a picture stays one turn too long.
 2. **`ps` and `mem` in the shell**, at once and again after 10 minutes. Coarse and below 1500 MHz (3 A+: 1200): too warm, or a weak power supply; the
    log says which. Coarse from the start: normal on a 3 A+; on a Pi 4 the memory is slower than we thought.
 3. **`usb`** shows hub, microphone, keyboard and mouse. Something is missing after power-on, but not after plugging it in again: write
@@ -66,7 +69,14 @@ A rainbow, but no line `flow-os-pi on a Raspberry Pi ..., ... MB, version ...` o
     in `config.txt`.
 11. **`reboot`, and power off and on, 5 times each** with everything plugged in. Is everything found each time? Then `crash`: the monitor must show
     the last lines of the log, and the serial port the reason.
-12. **One night.** Does the orb still move with the voice in the morning, and does it answer in the network?
+12. **Numbers.** With `ssh`, or on the serial port, so that they are safe: `ssh ADDRESS times > times.txt` after some minutes, then `bench flow`, and `bench ears
+    x.wav` with a file of yours from the card. The last line of each says whether the run counts. `loops` shows which loops the Pi has taken. `bar on`, and
+    film the monitor in slow motion: uneven steps are late pictures. `bar on 50` asks for each new picture in the middle of a turn: if the bar breaks into two,
+    the firmware does not wait for the end of a picture. `bar off` ends it.
+13. **Hardware that no emulator has,** at the very end, one after the other, and please copy all that they say. `layer`: does a small moving picture with
+    sharp letters lie over ours? `layer off`, or a minute, takes it away. `gpu` (3 A+): the 3D part fills a page and draws a triangle. `pmu`: if the firmware
+    forbids the counters inside of the processor, the system stops at that moment, and only the power switch helps.
+14. **One night.** Does the orb still move with the voice in the morning, and does it answer in the network?
 
 Please [tell us](https://github.com/Soul-Brews-Studio/flow-os-pi/issues) how it went, also if all of it worked: which board, how many pictures a second, and
 what the log says at each step that goes wrong. `log` in the shell shows its last 256 lines, and `ssh ADDRESS log > log.txt` puts them into a file. Your Wi-Fi's

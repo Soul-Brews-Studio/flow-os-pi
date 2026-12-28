@@ -19,6 +19,7 @@ try() {         # NAME FILE.c...
 }
 try ears "$here/../ears.c" "$here"/../../src/core/ears*.c
 try ears-end "$here/ears-end.c" "$here"/../../src/core/ears*.c
+try loops "$here/loops.c" "$here"/../../src/core/{ears*,flow,letters,letters-px}.c
 try ears-words "$here/../ears-words.c" "$here"/../../src/core/ears*.c
 [ $failed = 0 ] && echo "all passed on the emulated Cortex-A72"
 exit $failed

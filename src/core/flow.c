@@ -7,8 +7,12 @@
 // edges. Around the centre of the swirl, where the angles turn too fast for that, the points come closer and closer. All the rest is done
 // for each pixel. There are no vector instructions, on purpose: most of the work is looking things up, which they cannot do, and QEMU
 // keeps vector registers in memory, where a chain of them runs ten times slower than one of normal registers. The compiler must not
-// make any either.
+// make any either. The one exception is the last step, which looks nothing up: see dots_quick().
 #include "flow.h"
+#include "loops.h"
+#ifdef __ARM_NEON
+#include "loops-a53.h"
+#endif
 #include <math.h>
 #pragma GCC diagnostic ignored "-Wunknown-pragmas"             // clang does not know the next one, and not "unroll"
 #pragma GCC optimize("no-tree-vectorize", "no-tree-slp-vectorize")
@@ -36,7 +40,8 @@ enum {
     BAND = 8,                                                  // rows of a piece
     KNOT = 8,                                                  // pixels from knot to knot, where things are known that a line can join
     ANGLES = 4096, FINE = 8192,                                // so many directions the rim and the flames have; the bars have more
-    SECTORS = 256, LOUD = 2048, SKIES = 2048, LIGHTS = 8192, BELL = 1024, SHADES = 4096, STEPS = 1024,                // sizes of tables
+    SECTORS = 256, LOUD = 2048, SKIES = 512, LIGHTS = 8192, BELL = 1024, SHADES = 4096, STEPS = 1024,                 // sizes of tables. The sky has
+                                                               // a small one: with the others that each pixel needs, it has to stay in 32 KB
     FULL = 4080,                                               // the brightest: 255 in steps of 1/16
     DOTS = 256,
     CLOSE = 10,                                                // nearer than this to the centre of the swirl, in points: no straight lines
@@ -178,29 +183,37 @@ static void knots(const struct flow *f, int y, int a, int b, struct knot *to)
     int up = y < f->height - 1 - y ? y : f->height - 1 - y;
     uint32_t high[GLOWS];
     for (int k = 0; k < GLOWS; k++) high[k] = f->high[k][up];
+    const rgb core = f->light[CORE], spot = f->light[SPOT], bloom = f->light[BLOOM], sun = f->light[RAYS];     // here, or each knot loads them again
+    const uint16_t (*const dark)[3] = f->shade;
+    const int fine = f->shade_shift;
     for (int i = a; i <= b; i++) {
-        uint32_t shade = f->shade[least((int32_t)(p[i].r >> f->shade_shift), SHADES - 1)][0], part[GLOWS];
+        uint32_t shade = dark[least((int32_t)(p[i].r >> fine), SHADES - 1)][0], part[GLOWS];
 #pragma GCC unroll 4
         for (int k = 0; k < GLOWS; k++) {
             uint64_t all = f->wide[k][i] * high[k] >> 16;
             part[k] = (uint32_t)((all * shade + (1 << 22)) >> 23);                     // 512 = 1
         }
-        to[i].light = (f->light[CORE] * part[CORE] + f->light[SPOT] * part[SPOT] + f->light[BLOOM] * part[BLOOM]) & ~ALL(7);
-        to[i].rays = PART(f->light[RAYS] * part[RAYS] + ALL(288), 6) & ~ALL(7);
+        to[i].light = (core * part[CORE] + spot * part[SPOT] + bloom * part[BLOOM]) & ~ALL(7);
+        to[i].rays = PART(sun * part[RAYS] + ALL(288), 6) & ~ALL(7);
         to[i].shade = (int32_t)(shade << 8) + 32768;            // so that 8 bits of it are right to the half
     }
 }
 
 // Light becomes colour. light: 2^19 = 1, together less than 4
-TIGHT rgb colour(const struct flow *f, uint32_t stroke, uint32_t brush, uint32_t rays, int32_t shade, rgb light, rgb ray)
+struct look_up { const uint16_t *stroke, *brush, *tone; const rgb *sky; rgb warm; };       // a copy of what it needs. From *f all pixels would load it again:
+                                                               // the compiler cannot know that they do not write there
+TIGHT struct look_up look_up(const struct flow *f) { return (struct look_up){ f->stroke, f->brush, f->tone, f->sky, f->warm }; }
+
+TIGHT rgb colour(const struct look_up *l, uint32_t stroke, uint32_t brush, uint32_t rays, int32_t shade, rgb light, rgb ray)
 {
-    unsigned i = (unsigned)(f->stroke[stroke >> 21] + f->brush[brush >> 21]) >> 4;
-    return through(f->tone, f->sky[i] * (rgb)(shade >> 16) + light + ray * (rgb)(rays >> 23)) + f->warm;
+    unsigned i = (unsigned)(l->stroke[stroke >> 21] + l->brush[brush >> 21]) >> 4;
+    return through(l->tone, l->sky[i] * (rgb)(shade >> 16) + light + ray * (rgb)(rays >> 23)) + l->warm;
 }
 
 // The pixels of the knots a to b. p: the points there, "apart" pixels from each other
-TIGHT void paint(const struct flow *f, const struct knot *k, const struct point *p, int a, int b, rgb *ink, const int apart)
+TIGHT void paint(const struct flow *f, const struct knot *restrict k, const struct point *restrict p, int a, int b, rgb *restrict ink, const int apart)
 {
+    const struct look_up l = look_up(f);
     const int often = apart == 8 ? 3 : apart / 2;
     ink += a * KNOT;
     for (int g = a; g < b; g++) {
@@ -216,7 +229,7 @@ TIGHT void paint(const struct flow *f, const struct knot *k, const struct point 
             const uint32_t dw = (uint32_t)((int32_t)(p[1].rays * 65536u - w) >> often);
 #pragma GCC unroll 8
             for (int j = 0; j < apart; j++) {
-                *ink++ = colour(f, s, u, w, shade, light, rays);
+                *ink++ = colour(&l, s, u, w, shade, light, rays);
                 s += ds;
                 u += du;
                 w += dw;
@@ -267,6 +280,7 @@ static void grid_row(struct flow *f, struct hand *h, int row)
     if (f->kind == VOICEBOX) return;
     knots(f, y, 0, f->groups, h->knot);
     rgb *dim = f->dim + (size_t)row * (size_t)f->line;
+    const struct look_up l = look_up(f);
     for (int i = 0; i <= to; i++) {
         const struct knot *k = h->knot + (i << shift >> 3);
         int part = (i << shift) & 7;
@@ -276,7 +290,7 @@ static void grid_row(struct flow *f, struct hand *h, int row)
             rays += (rgb)((int64_t)(k[1].rays - rays) >> 3) * (rgb)part;
         }
         // 0.15 of its colour, in steps of 1/64
-        light = colour(f, p[i].stroke * 65536u, p[i].brush * 65536u, p[i].rays * 65536u, k->shade, light, rays);
+        light = colour(&l, p[i].stroke * 65536u, p[i].brush * 65536u, p[i].rays * 65536u, k->shade, light, rays);
         dim[i] = PART(light * 307, 9);
     }
 }
@@ -492,6 +506,45 @@ TIGHT void ring(const struct flow *f, int y, int from, int to, rgb *ink, const i
 
 // ---- rows
 
+// What 8 bits cannot show becomes a pattern of dots, too fine to see: without it the dark sky has steps. A row of n blocks
+static void dots_plain(const rgb *restrict ink, const rgb *restrict dots, uint32_t *restrict to, int y, int from, int n)
+{
+    uint64_t *restrict row = (uint64_t *)(void *)to;
+    for (int g = from; g < n; g++) {
+        const rgb *restrict dot = dots + ((y * 18 + g * 8) & (DOTS - 1)), *restrict in = ink + g * 8;
+#pragma GCC unroll 4
+        for (int k = 0; k < 4; k++) {                          // two at once: turned by half a register, one fits between the other's
+            rgb a = PART(in[2 * k] + dot[2 * k], 4), b = PART(in[2 * k + 1] + dot[2 * k + 1], 4), x = a | b >> 32 | b << 32;
+            row[4 * g + k] = (x & 0xff000000ff) | (x >> 13 & 0xff000000ff00) | ((x >> 26 | x << 38) & 0xff000000ff0000);
+        }
+    }
+}
+
+// The same with vectors, two blocks at once. A colour and its dot are less than 4096 together (FULL + 15), so nothing has to be cut off above. Then bits 25 to 53
+// have the red and the green one, and half a register is enough for them
+static void dots_quick(const rgb *ink, const rgb *dots, uint32_t *to, int y, int n)
+{
+#ifdef __ARM_NEON
+    size_t at = (size_t)(y * 18 & (DOTS - 1)) * sizeof *dots, dot0, dot1, t0, t1, t2, t3, t4, t5;
+    long pairs = n / 2;
+    const rgb *in = ink;
+    uint32_t *out = to;
+    if (pairs)
+        __asm__ volatile(DOTS_A53
+            : [ink] "+&r"(in), [to] "+&r"(out), [at] "+&r"(at), [pairs] "+&r"(pairs), [dot0] "=&r"(dot0), [dot1] "=&r"(dot1), [t0] "=&r"(t0), [t1] "=&r"(t1),
+              [t2] "=&r"(t2), [t3] "=&r"(t3), [t4] "=&r"(t4), [t5] "=&r"(t5)
+            : [dots] "r"(dots)
+            : "cc", "memory", "v0", "v1", "v2", "v3", "v4", "v5", "v6", "v7", "v8", "v9", "v10", "v11", "v12", "v13", "v14", "v15", "v16", "v17", "v18", "v19",
+              "v20", "v21", "v22", "v23", "v24", "v25", "v26", "v27");
+    dots_plain(ink, dots, to, y, n & ~1, n);
+#else
+    dots_plain(ink, dots, to, y, 0, n);
+#endif
+}
+
+static int way;                                                // 1: dots_quick
+void flow_way(int to) { way = to; }
+
 static void band(const struct flow *f, struct hand *h, int y0, int y1)
 {
     for (int y = y0; y < y1; y++) {
@@ -511,17 +564,9 @@ static void band(const struct flow *f, struct hand *h, int y0, int y1)
         if (f->kind == PORTHOLE) ring(f, y, from, to, ink, PORTHOLE);
         else if (f->kind == VOICEBOX) ring(f, y, from, to, ink, VOICEBOX);
         else ring(f, y, from, to, ink, BETWEEN);
-
-        // What 8 bits cannot show becomes a pattern of dots, too fine to see: without it the dark sky has steps
-        uint64_t *row = (uint64_t *)h->rows + (size_t)(y - y0) * (size_t)f->groups * (KNOT / 2);
-        for (int g = 0; g < f->groups; g++, ink += 8, row += 4) {
-            const rgb *dot = f->dots + ((y * 18 + g * 8) & (DOTS - 1));
-#pragma GCC unroll 4
-            for (int k = 0; k < 4; k++) {                      // two at once: turned by half a register, one fits between the other's
-                rgb a = PART(ink[2 * k] + dot[2 * k], 4), b = PART(ink[2 * k + 1] + dot[2 * k + 1], 4), x = a | b >> 32 | b << 32;
-                row[k] = (x & 0xff000000ff) | (x >> 13 & 0xff000000ff00) | ((x >> 26 | x << 38) & 0xff000000ff0000);
-            }
-        }
+        uint32_t *row = h->rows + (size_t)(y - y0) * (size_t)f->groups * KNOT;
+        if (way) dots_quick(ink, f->dots, row, y, f->groups);
+        else dots_plain(ink, f->dots, row, y, 0, f->groups);
     }
 }
 
@@ -697,16 +742,18 @@ void flow_quality(struct flow *f, int cell)
     f->line = ((f->groups * KNOT) >> f->shift) + 8;
 }
 
-void flow_dither(struct flow *f, int on)
+static void make_dots(rgb *dots, int on)
 {
     // Martin Roberts' R2 sequence spreads them evenly: a step to the right adds 0.7549, a step down 0.5698. In parts of 256 these are 193
     // and 146 = 18 * 193, so one row does for all, each is 18 places further on. The dots of green lie between those of red and blue: that
     // changes the brightness least
     for (int i = 0; i < DOTS + 8; i++) {
         int dot = (i * 193 & 255) >> 4;
-        f->dots[i] = on ? RGB(dot, (dot + 8) & 15, dot) : ALL(8);
+        dots[i] = on ? RGB(dot, (dot + 8) & 15, dot) : ALL(8);
     }
 }
+
+void flow_dither(struct flow *f, int on) { make_dots(f->dots, on); }
 
 void flow_over(struct flow *f, void (*over)(void *context, uint32_t *rows, size_t pitch_bytes, int width, int y0, int y1), void *context)
 {
@@ -947,4 +994,34 @@ void flow_one(struct flow *f, const struct flow_look *look, uint32_t *to, size_t
     flow_frame(f, look, to, pitch_bytes);
     for (int step = 0; step < FLOW_STEPS; step++)
         for (int piece = 0; piece < flow_pieces(f, step); piece++) flow_piece(f, step, piece);
+}
+
+// ---- which loop for the dots, see loops.h
+
+enum { TRIED = 160 };                                          // blocks: rows of 1280 pixels
+struct trial { rgb ink[TRIED * KNOT], dots[DOTS + 8]; uint32_t rows[2][BAND][TRIED * KNOT]; };
+size_t flow_race_size(void) { return sizeof(struct trial); }
+
+static void try_dots(void *context, int which)                 // three pieces of a picture
+{
+    struct trial *t = context;
+    for (int i = 0; i < 3; i++)
+        for (int y = 0; y < BAND; y++)
+            if (which) dots_quick(t->ink, t->dots, t->rows[1][y], y, TRIED);
+            else dots_plain(t->ink, t->dots, t->rows[0][y], y, 0, TRIED);
+}
+
+void flow_race(struct race *r, void *room, race_clock *clock)
+{
+    struct trial *t = room;
+    uint32_t dice = 1;
+    for (int i = 0; i < TRIED * KNOT; i++) {
+        uint32_t c[3];
+        for (int k = 0; k < 3; k++) dice = dice * 1664525 + 1013904223, c[k] = (dice >> 16) % (FULL + 1);
+        t->ink[i] = RGB(c[0], c[1], c[2]);
+    }
+    make_dots(t->dots, 1);
+    r->name = "dots";
+    race(r, try_dots, t, clock);
+    way = race_won(r, !__builtin_memcmp(t->rows[0], t->rows[1], sizeof t->rows[0]));
 }

@@ -11,7 +11,9 @@
 #include "ears-in.h"
 #include <math.h>
 #include <string.h>
+#include "loops.h"
 #ifdef __ARM_NEON
+#include "loops-a53.h"
 #include <arm_neon.h>
 #endif
 
@@ -288,6 +290,23 @@ static void band4(const float *w, const float *x, size_t x_step, int cols, float
 }
 #undef FRAME
 #undef COLUMN
+
+static void band4_a53(const float *w, const float *x, size_t x_step, int cols, float *y, size_t y_step)            // the same for a Cortex-A53
+{
+    const float *begin = w, *x1 = x + x_step, *x2 = x1 + x_step, *x3 = x2 + x_step;
+    float *y1 = y + y_step, *y2 = y1 + y_step, *y3 = y2 + y_step;
+    size_t at = 0, half, t0, t1, t2, t3;
+    __asm__ volatile(
+        "ldp q0, q1, [%[y0]]\n ldp q2, q3, [%[y1]]\n ldp q4, q5, [%[y2]]\n ldp q6, q7, [%[y3]]\n"
+        "ldp d8, d9, [%[x0]]\n ldp d10, d11, [%[x1]]\n ldp d12, d13, [%[x2]]\n ldp d14, d15, [%[x3]]\n"
+        "ldp q16, q17, [%[w]]\n ldp q18, q19, [%[w], 32]\n ldp q20, q21, [%[w], 64]\n ldp q22, q23, [%[w], 96]\n"
+        BAND_A53
+        "stp q0, q1, [%[y0]]\n stp q2, q3, [%[y1]]\n stp q4, q5, [%[y2]]\n stp q6, q7, [%[y3]]\n"
+        : [w] "+&r"(w), [at] "+&r"(at), [half] "=&r"(half), [t0] "=&r"(t0), [t1] "=&r"(t1), [t2] "=&r"(t2), [t3] "=&r"(t3)
+        : [x0] "r"(x), [x1] "r"(x1), [x2] "r"(x2), [x3] "r"(x3), [y0] "r"(y), [y1] "r"(y1), [y2] "r"(y2), [y3] "r"(y3), [begin] "r"(begin),
+          [end] "r"((size_t)cols * 4)
+        : "cc", "memory", ALL_VECTORS);
+}
 #else
 static void band4(const float *w, const float *x, size_t x_step, int cols, float *y, size_t y_step)
 {
@@ -301,11 +320,17 @@ static void band4(const float *w, const float *x, size_t x_step, int cols, float
 }
 #endif
 
+#ifndef __ARM_NEON
+#define band4_a53 band4
+#endif
+static int ways[MATH_RACES];                                   // for each "way" of a matrix, 1: the loop for a Cortex-A53, see loops.h
+void math_way(int which, int way) { ways[which] = way; }
+
 // The weights lie in bands of 8 rows, column after column
 void band(const float *w, const float *x, size_t x_step, int cols, float *y, size_t y_step, int frames)
 {
     if (frames == 4) {
-        band4(w, x, x_step, cols, y, y_step);
+        (ways[FLOATS] ? band4_a53 : band4)(w, x, x_step, cols, y, y_step);
         return;
     }
     for (int t = 0; t < frames; t++, x += x_step, y += y_step) {
@@ -557,14 +582,38 @@ TIGHT void finish(const struct rows *r, const struct four *f, int k, i4 sum, boo
     "smull v31.8h, v29.8b, v30.8b\n sadalp v" #sum_x ".4s, v28.8h\n " s "\n" \
     "smlal2 v31.8h, v29.16b, v30.16b\n sadalp v" #sum_y ".4s, v31.8h\n " t "\n"
 
+// What comes before the loop over the columns, and after it; the loop itself is there twice
+#define HALVES_BEGIN \
+        "ldp %[x0], %[x1], [%[f]]\n ldp %[x2], %[x3], [%[f], 16]\n ldp q24, q25, [%[w]]\n" \
+        ZERO(0, 1) ZERO(2, 3) ZERO(4, 5) ZERO(6, 7) ZERO(8, 9) ZERO(10, 11) ZERO(12, 13) ZERO(14, 15) \
+        "ldp q16, q17, [%[x0]]\n ldp q18, q19, [%[x1]]\n .balign 16\n"
+#define HALVES_END \
+        /* minus the products of the row with itself (v20), of the frame with itself (v28 to v31) and of the row with the zero of the frame */ \
+        PAIRS(0, 0, 1, 2, 2, 3) "ldr q20, [%[sums]]\n" PAIRS(4, 4, 5, 6, 6, 7) "ldp %[y0], %[y1], [%[f], 32]\n" \
+        PAIRS(8, 8, 9, 10, 10, 11) "ldr q21, [%[sums], 16]\n" PAIRS(12, 12, 13, 14, 14, 15) "ldr q22, [%[f], 64]\n" \
+        PAIRS(3, 0, 2, 7, 4, 6) "ldr q28, [%[f], 96]\n" PAIRS(11, 8, 10, 15, 12, 14) "ldr q29, [%[f], 112]\n" \
+        ZERO(0, 1) "ldr q30, [%[f], 128]\n mla v28.4s, v21.4s, v22.s[0]\n movi v2.16b, #0\n ldr q31, [%[f], 144]\n" \
+        "sub v3.4s, v3.4s, v20.4s\n mla v29.4s, v21.4s, v22.s[1]\n ldr q23, [%[f], 80]\n sub v7.4s, v7.4s, v20.4s\n movi v4.16b, #0\n" \
+        "mla v30.4s, v21.4s, v22.s[2]\n ldr q26, [%[scale]]\n sub v11.4s, v11.4s, v20.4s\n movi v5.16b, #0\n" \
+        "mla v31.4s, v21.4s, v22.s[3]\n ldp %[y2], %[y3], [%[f], 48]\n sub v15.4s, v15.4s, v20.4s\n movi v6.16b, #0\n" \
+        "sub v3.4s, v3.4s, v28.4s\n sub v7.4s, v7.4s, v29.4s\n add %[next], %[f], 160\n" \
+        "sub v11.4s, v11.4s, v30.4s\n sub v15.4s, v15.4s, v31.4s\n subs %[groups], %[groups], 1\n" \
+        /* as floats, times the scales of row and frame, plus the offset of the row */ \
+        "scvtf v3.4s, v3.4s\n fmul v28.4s, v26.4s, v23.s[0]\n ldr q20, [%[offset]]\n scvtf v7.4s, v7.4s\n fmul v29.4s, v26.4s, v23.s[1]\n" \
+        "ldr q21, [%[offset]]\n scvtf v11.4s, v11.4s\n fmul v30.4s, v26.4s, v23.s[2]\n ldr q22, [%[offset]]\n scvtf v15.4s, v15.4s\n" \
+        "fmul v31.4s, v26.4s, v23.s[3]\n ldr q27, [%[offset]]\n csel %[f], %[next], %[f], ne\n" \
+        "fmla v20.4s, v3.4s, v28.4s\n fmla v21.4s, v7.4s, v29.4s\n ldp %[x0], %[x1], [%[f]]\n fmla v22.4s, v11.4s, v30.4s\n" \
+        "fmla v27.4s, v15.4s, v31.4s\n ldp %[x2], %[x3], [%[f], 16]\n" \
+        ZERO(8, 9) "ldp q16, q17, [%[x0]]\n" ZERO(10, 12) "ldp q18, q19, [%[x1]]\n" ZERO(13, 14) "str q20, [%[y0], %[row]]\n" \
+        ZERO(3, 7) "str q21, [%[y1], %[row]]\n" ZERO(11, 15) "str q22, [%[y2], %[row]]\n str q27, [%[y3], %[row]]\n" \
+        "b.ne 1b\n"
+
 static void halves4(const struct rows *r, const struct four *f, long groups)
 {
     const int8_t *w = r->w;
     size_t at = 0, half = 16, x0, x1, x2, x3, y0, y1, y2, y3, next;
     __asm__ volatile(
-        "ldp %[x0], %[x1], [%[f]]\n ldp %[x2], %[x3], [%[f], 16]\n ldp q24, q25, [%[w]]\n"
-        ZERO(0, 1) ZERO(2, 3) ZERO(4, 5) ZERO(6, 7) ZERO(8, 9) ZERO(10, 11) ZERO(12, 13) ZERO(14, 15)
-        "ldp q16, q17, [%[x0]]\n ldp q18, q19, [%[x1]]\n .balign 16\n 1:\n"
+        HALVES_BEGIN "1:\n"
         TWO(16, 17, 18, 19, 0, 4, "ldr q20, [%[x2], %[at]]", "ldr q21, [%[x2], %[half]]", "ldr q22, [%[x3], %[at]]",
             "ldr q23, [%[x3], %[half]]", "add %[at], %[at], 32")
         TWO(20, 21, 22, 23, 8, 12, "cmp %[at], %[wide]", "prfm pldl1keep, [%[w], 512]", "ldr q24, [%[w], 32]", "ldr q25, [%[w], 48]",
@@ -578,26 +627,15 @@ static void halves4(const struct rows *r, const struct four *f, long groups)
             "ldr q18, [%[x1], %[at]]")
         TWO(20, 21, 22, 23, 11, 15, "ldr q19, [%[x1], %[half]]", NONE, "ldr q24, [%[w]]", "ldr q25, [%[w], 16]", NONE)
         "b.ne 1b\n"
-        // minus the products of the row with itself (v20), of the frame with itself (v28 to v31) and of the row with the zero of the frame
-        PAIRS(0, 0, 1, 2, 2, 3) "ldr q20, [%[sums]]\n" PAIRS(4, 4, 5, 6, 6, 7) "ldp %[y0], %[y1], [%[f], 32]\n"
-        PAIRS(8, 8, 9, 10, 10, 11) "ldr q21, [%[sums], 16]\n" PAIRS(12, 12, 13, 14, 14, 15) "ldr q22, [%[f], 64]\n"
-        PAIRS(3, 0, 2, 7, 4, 6) "ldr q28, [%[f], 96]\n" PAIRS(11, 8, 10, 15, 12, 14) "ldr q29, [%[f], 112]\n"
-        ZERO(0, 1) "ldr q30, [%[f], 128]\n mla v28.4s, v21.4s, v22.s[0]\n movi v2.16b, #0\n ldr q31, [%[f], 144]\n"
-        "sub v3.4s, v3.4s, v20.4s\n mla v29.4s, v21.4s, v22.s[1]\n ldr q23, [%[f], 80]\n sub v7.4s, v7.4s, v20.4s\n movi v4.16b, #0\n"
-        "mla v30.4s, v21.4s, v22.s[2]\n ldr q26, [%[scale]]\n sub v11.4s, v11.4s, v20.4s\n movi v5.16b, #0\n"
-        "mla v31.4s, v21.4s, v22.s[3]\n ldp %[y2], %[y3], [%[f], 48]\n sub v15.4s, v15.4s, v20.4s\n movi v6.16b, #0\n"
-        "sub v3.4s, v3.4s, v28.4s\n sub v7.4s, v7.4s, v29.4s\n add %[next], %[f], 160\n"
-        "sub v11.4s, v11.4s, v30.4s\n sub v15.4s, v15.4s, v31.4s\n subs %[groups], %[groups], 1\n"
-        // as floats, times the scales of row and frame, plus the offset of the row
-        "scvtf v3.4s, v3.4s\n fmul v28.4s, v26.4s, v23.s[0]\n ldr q20, [%[offset]]\n scvtf v7.4s, v7.4s\n fmul v29.4s, v26.4s, v23.s[1]\n"
-        "ldr q21, [%[offset]]\n scvtf v11.4s, v11.4s\n fmul v30.4s, v26.4s, v23.s[2]\n ldr q22, [%[offset]]\n scvtf v15.4s, v15.4s\n"
-        "fmul v31.4s, v26.4s, v23.s[3]\n ldr q27, [%[offset]]\n csel %[f], %[next], %[f], ne\n"
-        "fmla v20.4s, v3.4s, v28.4s\n fmla v21.4s, v7.4s, v29.4s\n ldp %[x0], %[x1], [%[f]]\n fmla v22.4s, v11.4s, v30.4s\n"
-        "fmla v27.4s, v15.4s, v31.4s\n ldp %[x2], %[x3], [%[f], 16]\n"
-        ZERO(8, 9) "ldp q16, q17, [%[x0]]\n" ZERO(10, 12) "ldp q18, q19, [%[x1]]\n" ZERO(13, 14) "str q20, [%[y0], %[row]]\n"
-        ZERO(3, 7) "str q21, [%[y1], %[row]]\n" ZERO(11, 15) "str q22, [%[y2], %[row]]\n str q27, [%[y3], %[row]]\n"
-        "b.ne 1b\n"
+        HALVES_END
         OPERANDS);
+}
+
+static void halves4_a53(const struct rows *r, const struct four *f, long groups)
+{
+    const int8_t *w = r->w;
+    size_t at = 0, half = 0, x0, x1, x2, x3, y0, y1, y2, y3, next;
+    __asm__ volatile(HALVES_BEGIN HALVES_A53 HALVES_END OPERANDS);
 }
 #undef TWO
 
@@ -609,14 +647,30 @@ static void halves4(const struct rows *r, const struct four *f, long groups)
     "smull v24.8h, v18.8b, v" #row ".8b\n sadalp v" #b ".4s, v23.8h\n smlal2 v24.8h, v18.16b, v" #row ".16b\n " r "\n" \
     "smull v25.8h, v19.8b, v" #row ".8b\n sadalp v" #c ".4s, v24.8h\n smlal2 v25.8h, v19.16b, v" #row ".16b\n " s "\n"
 
+#define WHOLE_BEGIN \
+        "ldp %[x0], %[x1], [%[f]]\n ldp %[x2], %[x3], [%[f], 16]\n ldr q20, [%[w]]\n" \
+        ZERO(0, 1) ZERO(2, 3) ZERO(4, 5) ZERO(6, 7) ZERO(8, 9) ZERO(10, 11) ZERO(12, 13) ZERO(14, 15) \
+        "movi v25.16b, #0\n ldr q16, [%[x0]]\n ldr q17, [%[x1]]\n ldr q18, [%[x2]]\n ldr q19, [%[x3]]\n .balign 16\n"
+#define WHOLE_END \
+        PAIRS(0, 0, 1, 2, 2, 3) "ldp %[y0], %[y1], [%[f], 32]\n" PAIRS(4, 4, 5, 6, 6, 7) "ldp %[y2], %[y3], [%[f], 48]\n" \
+        PAIRS(8, 8, 9, 10, 10, 11) "ldr q23, [%[f], 80]\n" PAIRS(12, 12, 13, 14, 14, 15) "ldr q26, [%[scale]]\n" \
+        PAIRS(3, 0, 2, 7, 4, 6) "add %[next], %[f], 160\n" PAIRS(11, 8, 10, 15, 12, 14) "subs %[groups], %[groups], 1\n" \
+        ZERO(0, 1) "ldr q21, [%[offset]]\n" ZERO(2, 4) "ldr q22, [%[offset]]\n" ZERO(5, 6) "csel %[f], %[next], %[f], ne\n" \
+        "scvtf v3.4s, v3.4s\n fmul v28.4s, v26.4s, v23.s[0]\n ldr q24, [%[offset]]\n scvtf v7.4s, v7.4s\n fmul v29.4s, v26.4s, v23.s[1]\n" \
+        "ldr q27, [%[offset]]\n scvtf v11.4s, v11.4s\n fmul v30.4s, v26.4s, v23.s[2]\n scvtf v15.4s, v15.4s\n" \
+        "fmul v31.4s, v26.4s, v23.s[3]\n ldp %[x0], %[x1], [%[f]]\n" \
+        "fmla v21.4s, v3.4s, v28.4s\n fmla v22.4s, v7.4s, v29.4s\n ldp %[x2], %[x3], [%[f], 16]\n fmla v24.4s, v11.4s, v30.4s\n" \
+        "fmla v27.4s, v15.4s, v31.4s\n ldr q16, [%[x0]]\n" \
+        ZERO(8, 9) "ldr q17, [%[x1]]\n" ZERO(10, 12) "ldr q18, [%[x2]]\n" ZERO(13, 14) "ldr q19, [%[x3]]\n str q21, [%[y0], %[row]]\n" \
+        ZERO(3, 7) "str q22, [%[y1], %[row]]\n" ZERO(11, 15) "str q24, [%[y2], %[row]]\n movi v25.16b, #0\n" \
+        "str q27, [%[y3], %[row]]\n b.ne 1b\n"
+
 static void whole4(const struct rows *r, const struct four *f, long groups)
 {
     const int8_t *w = r->w;
     size_t at = 0, half = 0, x0, x1, x2, x3, y0, y1, y2, y3, next;
     __asm__ volatile(
-        "ldp %[x0], %[x1], [%[f]]\n ldp %[x2], %[x3], [%[f], 16]\n ldr q20, [%[w]]\n"
-        ZERO(0, 1) ZERO(2, 3) ZERO(4, 5) ZERO(6, 7) ZERO(8, 9) ZERO(10, 11) ZERO(12, 13) ZERO(14, 15)
-        "movi v25.16b, #0\n ldr q16, [%[x0]]\n ldr q17, [%[x1]]\n ldr q18, [%[x2]]\n ldr q19, [%[x3]]\n .balign 16\n 1:\n"
+        WHOLE_BEGIN "1:\n"
         FOUR(20, 15, 0, 4, 8, NONE, "ldr q21, [%[w], 32]", "add %[at], %[at], 16", NONE)
         FOUR(21, 12, 1, 5, 9, NONE, "ldr q20, [%[w], 64]", NONE, "prfm pldl1keep, [%[w], 512]")
         FOUR(20, 13, 2, 6, 10, NONE, "ldr q21, [%[w], 96]", NONE, "prfm pldl1keep, [%[w], 576]")
@@ -628,19 +682,15 @@ static void whole4(const struct rows *r, const struct four *f, long groups)
         FOUR(21, 14, 3, 7, 11, "ldr q16, [%[x0], %[at]]", "ldr q17, [%[x1], %[at]]\n ldr q20, [%[w]]", "ldr q18, [%[x2], %[at]]",
              "ldr q19, [%[x3], %[at]]")
         "b.ne 1b\n sadalp v15.4s, v25.8h\n"
-        PAIRS(0, 0, 1, 2, 2, 3) "ldp %[y0], %[y1], [%[f], 32]\n" PAIRS(4, 4, 5, 6, 6, 7) "ldp %[y2], %[y3], [%[f], 48]\n"
-        PAIRS(8, 8, 9, 10, 10, 11) "ldr q23, [%[f], 80]\n" PAIRS(12, 12, 13, 14, 14, 15) "ldr q26, [%[scale]]\n"
-        PAIRS(3, 0, 2, 7, 4, 6) "add %[next], %[f], 160\n" PAIRS(11, 8, 10, 15, 12, 14) "subs %[groups], %[groups], 1\n"
-        ZERO(0, 1) "ldr q21, [%[offset]]\n" ZERO(2, 4) "ldr q22, [%[offset]]\n" ZERO(5, 6) "csel %[f], %[next], %[f], ne\n"
-        "scvtf v3.4s, v3.4s\n fmul v28.4s, v26.4s, v23.s[0]\n ldr q24, [%[offset]]\n scvtf v7.4s, v7.4s\n fmul v29.4s, v26.4s, v23.s[1]\n"
-        "ldr q27, [%[offset]]\n scvtf v11.4s, v11.4s\n fmul v30.4s, v26.4s, v23.s[2]\n scvtf v15.4s, v15.4s\n"
-        "fmul v31.4s, v26.4s, v23.s[3]\n ldp %[x0], %[x1], [%[f]]\n"
-        "fmla v21.4s, v3.4s, v28.4s\n fmla v22.4s, v7.4s, v29.4s\n ldp %[x2], %[x3], [%[f], 16]\n fmla v24.4s, v11.4s, v30.4s\n"
-        "fmla v27.4s, v15.4s, v31.4s\n ldr q16, [%[x0]]\n"
-        ZERO(8, 9) "ldr q17, [%[x1]]\n" ZERO(10, 12) "ldr q18, [%[x2]]\n" ZERO(13, 14) "ldr q19, [%[x3]]\n str q21, [%[y0], %[row]]\n"
-        ZERO(3, 7) "str q22, [%[y1], %[row]]\n" ZERO(11, 15) "str q24, [%[y2], %[row]]\n movi v25.16b, #0\n"
-        "str q27, [%[y3], %[row]]\n b.ne 1b\n"
+        WHOLE_END
         OPERANDS);
+}
+
+static void whole4_a53(const struct rows *r, const struct four *f, long groups)
+{
+    const int8_t *w = r->w;
+    size_t at = 0, half = 0, x0, x1, x2, x3, y0, y1, y2, y3, next;
+    __asm__ volatile(WHOLE_BEGIN WHOLE_A53 WHOLE_END OPERANDS);
 }
 #undef FOUR
 #undef ZERO
@@ -724,6 +774,8 @@ static void whole4(const struct rows *r, const struct four *f, long groups)
     i4 sum;
     for (long i = 0; i < 4 * groups; i++) whole1(r->w, f[i / 4].x[i % 4], r->wide, &sum), finish(r, f + i / 4, (int)(i % 4), sum, false);
 }
+#define halves4_a53 halves4
+#define whole4_a53 whole4
 #endif
 
 static void multiply_whole(const struct matrix *m, const struct input *x, float *y, size_t step, int from, int to)
@@ -747,7 +799,7 @@ static void multiply_whole(const struct matrix *m, const struct input *x, float 
             const struct rows r = { (const int8_t *)m->values + (size_t)row * (size_t)m->wide, m->sums + 2 * row, m->scale + row,
                                     m->offset ? m->offset + row : none, (size_t)row, (size_t)m->wide };
             const int full = n / 4 + (n % 4 > 1);
-            if (full) (m->way == WHOLE ? whole4 : halves4)(&r, f, full);
+            if (full) (m->way == WHOLE ? ways[WHOLE] ? whole4_a53 : whole4 : ways[HALVES] ? halves4_a53 : halves4)(&r, f, full);
             if (n % 4 == 1) {
                 i4 sum;
                 (m->way == WHOLE ? whole1 : halves1)(r.w, f[n / 4].x[0], r.wide, &sum);
@@ -761,4 +813,55 @@ void multiply(const struct matrix *m, const struct input *x, float *y, size_t st
 {
     if (m->way == FLOATS) multiply_floats(m, x, y, step, from, to, room);
     else multiply_whole(m, x, y, step, from, to);
+}
+
+// ---- which loops, see loops.h: a matrix with random weights times 16 frames
+
+enum { HIGH = 128, LONG = 256, SEEN = 16 };                    // the weights are 32 KB, about as much as a piece of the model
+struct trial {
+    uint8_t weights[HIGH * LONG];
+    int8_t q[SEEN * LONG];
+    float f[SEEN * LONG], y[2][SEEN * HIGH], scale[HIGH], offset[HIGH], room[BAND * PART], frame_scale[SEEN];
+    int32_t zero[SEEN], sum[SEEN], sums[2 * HIGH];
+    struct matrix m;
+    struct input x;
+} __attribute__((aligned(LINE)));
+size_t math_race_size(void) { return sizeof(struct trial); }
+
+static void try_matrix(void *context, int way)
+{
+    struct trial *t = context;
+    ways[t->m.way] = way;
+    for (int i = 0; i < 3; i++) multiply(&t->m, &t->x, t->y[way], HIGH, 0, t->m.rows, t->room);
+}
+
+void math_race(struct race r[MATH_RACES], void *room, race_clock *clock)
+{
+    static const char *const name[MATH_RACES] = { "floats", "whole", "halves" };
+    struct trial *t = room;
+    uint32_t dice = 1;
+#define DICE (dice = dice * 1664525 + 1013904223, (int32_t)dice)
+    for (int way = 0; way < MATH_RACES; way++) {
+        const int rows = way == FLOATS ? HIGH / 4 : HIGH;
+        for (int i = 0; i < rows * LONG; i++) {
+            if (way == FLOATS) ((float *)(void *)t->weights)[i] = (float)DICE / 2147483648.0f;
+            else t->weights[i] = (uint8_t)(int8_t)(DICE / (way == HALVES ? 34087042 : 16909321));
+        }
+        if (way == WHOLE) t->weights[0] = 127;
+        for (int i = 0; i < HIGH; i++) t->scale[i] = 0.01f, t->offset[i] = (float)i;
+        t->m = (struct matrix){ .values = t->weights, .scale = t->scale, .offset = t->offset, .rows = rows, .cols = LONG, .wide = LONG,
+                                .format = way == FLOATS ? F32 : I8, .pack = way == FLOATS ? BAND : ROWS, .deep = way == FLOATS ? 1 : DEEP,
+                                .group = way == FLOATS ? 0 : LONG };
+        matrix_look(&t->m, t->sums);
+        t->x = (struct input){ SEEN, LONG, t->f, t->q, t->frame_scale, t->zero, t->sum };
+        for (int k = 0; k < SEEN; k++) {
+            for (int i = 0; i < LONG; i++) t->room[i] = (float)DICE / 2147483648.0f;
+            feed(&t->m, &t->x, k, t->room);
+        }
+        r[way].name = name[way];
+        memset(t->y, 0, sizeof t->y);
+        race(r + way, try_matrix, t, clock);
+        ways[way] = race_won(r + way, !memcmp(t->y[0], t->y[1], sizeof t->y[0]));
+    }
+#undef DICE
 }

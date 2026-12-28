@@ -2,6 +2,7 @@
 // behind that is valid: a read there is an exception, which ends the program with code 99. (A prefetch may point there: that is none.)
 // The sanitizers on the computer cannot see it, because other loops run there.
 #include "../../src/core/ears-in.h"
+#include "../../src/core/loops.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -26,9 +27,11 @@ int main(void)
     uint32_t dice = 1;
     int failed = 0;
     setvbuf(stdout, NULL, _IONBF, 0);
-    for (int way = 0; way < 3; way++)
+    for (int loop = 0; loop < 6; loop++)                       // each way with both of its loops
         for (int cols = 32; cols <= 2048; cols *= 2)
             for (int frames = 1; frames <= 8; frames++) {
+                const int way = loop % 3;
+                math_way(way, loop / 3);
                 const int rows = 16;
                 const size_t bytes = (size_t)(rows * cols) * (way == FLOATS ? 4 : 1);
                 uint8_t *at[2] = { (uint8_t *)0x51000000, END - bytes };

@@ -82,6 +82,13 @@ void letters_shade(uint32_t *to, size_t pitch_bytes, int width, int y0, int y1, 
     unsigned part = 256 - (unsigned)(keep < 0 ? 0 : keep > 256 ? 256 : keep);
     for (int row = top; row < bottom; row++) {
         uint32_t *line = (uint32_t *)((char *)to + (size_t)(row - y0) * pitch_bytes);
-        for (int i = left; i < right; i++) line[i] = mix(line[i], 0, part);
+        int i = left;
+        if (part == 192)                                       // the console, over the whole picture: a quarter is one shift, for two pixels at once
+            for (uint64_t two; i + 2 <= right; i += 2) {
+                __builtin_memcpy(&two, line + i, sizeof two);
+                two = two >> 2 & 0x003f3f3f003f3f3f;
+                __builtin_memcpy(line + i, &two, sizeof two);
+            }
+        for (; i < right; i++) line[i] = mix(line[i], 0, part);
     }
 }
