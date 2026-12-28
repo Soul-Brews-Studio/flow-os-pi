@@ -141,6 +141,7 @@ static void silence(uint32_t channels)
         write32(BRIDGE, read32(BRIDGE) | 1);
         write32(BRIDGE, read32(BRIDGE) | 2);
     }
+    write32(ARM_HW_RNG200_BASE, 0);                            // the random numbers. If they still run, Circle's start of them gives none
 #endif
     enum : uint32_t { RESET = 1u << 31 };
     for (int i = 0; i < 11; i++) {                             // DMA: all channels that the firmware does not keep for itself

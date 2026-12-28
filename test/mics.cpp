@@ -45,7 +45,7 @@ public:
     const char *GetProperty(int which) { return which == PropertyVendor ? "Samson Technologies" : "Samson Go Mic"; }
 };
 
-static unsigned times;                                         // that somebody touched the plug. Odd: it is in the socket
+static unsigned plugged;                                       // that somebody touched the plug. Odd: it is in the socket
 
 class CUSBAudioStreamingDevice : public CDevice
 {
@@ -53,7 +53,7 @@ public:
     struct info { bool IsOutput; unsigned SampleRateRanges; struct { unsigned Min, Max; } SampleRateRange[1]; };
     struct info GetDeviceInfo(void) const { return { false, 1, { { 48000, 48000 } } }; }
     void RegisterRemovedHandler(void (*what)(CDevice *, void *)) { removed = what; }
-    unsigned plug = times;
+    unsigned plug = plugged;
     void (*removed)(CDevice *, void *) = 0;
 };
 static CUSBAudioStreamingDevice *device;                       // the one that Circle knows of
@@ -138,7 +138,7 @@ class Sockets : public CTask                                   // as Ports in sr
     void Run(void) override { for (;; let_others(50)) mic_look(something_new()); }
     bool something_new(void)
     {
-        if (device && device->plug != times) {
+        if (device && device->plug != plugged) {
             let_others(chance(200));                           // for its last request
             if (sounds) sounds->active = false;
             sounds = 0;
@@ -147,10 +147,10 @@ class Sockets : public CTask                                   // as Ports in sr
             device = 0;
             return true;
         }
-        const unsigned plug = times;
+        const unsigned plug = plugged;
         if (device || !(plug & 1)) return false;
         let_others(100 + chance(600));                         // it says what it is
-        if (plug != times) return false;                       // and is gone already
+        if (plug != plugged) return false;                       // and is gone already
         device = new CUSBAudioStreamingDevice;
         return true;
     }
@@ -166,7 +166,7 @@ static void millisecond(void)                                  // with its inter
         for (auto &both : two) both[0] = both[1] = 2;
     }
     ms++;
-    if (sounds && sounds->active && device && device->plug == times) sounds->PutChunk(one, 96);
+    if (sounds && sounds->active && device && device->plug == plugged) sounds->PutChunk(one, 96);
     if (hat_sound && ms % 5 == 0) hat_sound(two, 240);
 }
 
@@ -182,7 +182,7 @@ static void pass(unsigned long_)
 static const char *wrong(void)                                 // NULL: the right one counts
 {
     static int16_t last[4800][2];
-    const bool usb = times & 1 && settings.microphone != settings.MICROPHONE_HAT, pins = !usb && settings.microphone != settings.MICROPHONE_USB;
+    const bool usb = plugged & 1 && settings.microphone != settings.MICROPHONE_HAT, pins = !usb && settings.microphone != settings.MICROPHONE_USB;
     const uint64_t before = mic_frames();
     pass(1000);
     const struct mic m = mic();
@@ -202,19 +202,19 @@ static int storms(const char *name, int microphone, int many, uint64_t seed)
     new Sockets;
     mic_start();
     dice = seed * 0x9E3779B97F4A7C15ull + 1;
-    times = chance(2);
+    plugged = chance(2);
     for (int i = 0; i < many; i++) {
         for (unsigned n = 1 + chance(6); n; n--) {
             const bool aims = !one_in(3);
             if (aims) for (unsigned was = moments; moments == was && !one_in(6000); ) pass(1);
             pass(chance(aims ? 300 : 4000));
-            times++;
+            plugged++;
         }
         refuses = one_in(5) ? 1 + (int)chance(2) : 0;
         pass(12000);
         if (const char *what = wrong()) {
             const struct mic m = mic();
-            printf("FAILED %s, storm %d, seed %llu: %s (in the USB socket: %u; there %d, hat %d, \"%s\")\n", name, i, (unsigned long long)seed, what, times & 1, m.there, m.hat, m.name);
+            printf("FAILED %s, storm %d, seed %llu: %s (in the USB socket: %u; there %d, hat %d, \"%s\")\n", name, i, (unsigned long long)seed, what, plugged & 1, m.there, m.hat, m.name);
             return 1;
         }
     }

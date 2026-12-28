@@ -4,8 +4,8 @@ one that is as strict as Broadcom's guide (https://docs.broadcom.com/doc/1235854
 same sources, and whenever it starts the hardware the lists in its memory get walked, record by record. Every address, length, tile and end marker has to be
 right, the shader is run for each pixel, and the command itself looks at the picture. After that the lists are broken on purpose, to see that this is noticed.
 
-It does not know what the guide does not say: how fast it is, and what else a real one wants. Needs g++."""
-import ctypes, math, os, pathlib, re, struct, subprocess, sys, tempfile
+It does not know what the guide does not say: how fast it is, and what else a real one wants. Needs a C++ compiler."""
+import ctypes, math, os, pathlib, re, shutil, struct, subprocess, sys, tempfile
 lab = pathlib.Path(__file__).resolve().parent.parent
 
 
@@ -311,7 +311,7 @@ def build():
     for name, text in FAKES.items(): (d / "circle" / name).parent.mkdir(parents=True, exist_ok=True); (d / "circle" / name).write_text(text)
     (d / "main.cpp").write_text(MAIN)
     for f in ("v3d", "letters", "letters-px"): subprocess.run(["gcc", "-std=gnu11", "-O2", "-Wall", "-Wextra", "-fPIC", "-c", str(lab / f"src/core/{f}.c"), "-o", str(d / f"{f}.o")], check=True)
-    subprocess.run(["g++", "-std=c++17", "-O2", "-Wall", "-Wextra", "-Wno-parentheses", "-shared", "-fPIC", "-DRASPPI=3", "-I", str(d), "-I", str(lab / "src/pi"), "-o", str(d / "gpu.so"), str(d / "main.cpp"), *map(str, d.glob("*.o"))], check=True)
+    subprocess.run([next(filter(shutil.which, ("g++", "clang++")), "g++"), "-std=c++17", "-O2", "-Wall", "-Wextra", "-Wno-parentheses", "-shared", "-fPIC", "-DRASPPI=3", "-I", str(d), "-I", str(lab / "src/pi"), "-o", str(d / "gpu.so"), str(d / "main.cpp"), *map(str, d.glob("*.o"))], check=True)
     return ctypes.CDLL(str(d / "gpu.so"))
 
 

@@ -1,5 +1,5 @@
 # Makes kernel8-rpi4.img or kernel8.img in the current directory, for the board that Circle was made for. Called by ../../build, which says where everything is: LAB, CIRCLEHOME
-CORE = console ears ears-file ears-math ears-mel ears-tidy ears-words flow hid letters letters-px mlkem phrase pointer said settings sound speech ssh text thai thai-font thai-words v3d
+CORE = console ears ears-file ears-math ears-mel ears-tidy ears-words flow hid letters letters-px mlkem pace phrase pointer said settings sound speech ssh text thai thai-font thai-words v3d
 PI = main log card screen cores mic hat usb net wifi web state shell listen remote times loops gpu bench update leave
 CRYPTO = monocypher monocypher-ed25519# from the tool box, for ssh. SHA-256 comes with wpa_supplicant
 

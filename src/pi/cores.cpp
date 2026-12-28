@@ -1,6 +1,7 @@
 // The picture. Core 1 leads: it listens, decides how everything looks, hands out the work and shows the page. Cores 2 and 3 help, but as
 // long as there is a phrase to write down, core 3 does that.
 #include "pi.h"
+#include "../core/pace.h"
 #include <circle/memory.h>
 #include <circle/multicore.h>
 #include <circle/synchronize.h>
@@ -263,30 +264,8 @@ static void prepare(const struct sound_frame *s, const struct mic *m)      // be
 // two. So a picture has to be ready in time. If three of them are not, soon one after the other, the soft parts get coarser, and then each picture
 // gets one turn more. Back again only if there is much time left, and the first try is half a minute later, the next a whole one, and so on.
 // Nobody sees when the soft parts change: more than that moves in 1/60 s. Finer than 4 looks no better, and coarser than 8 would be no faster.
-struct pace { int turns, least, cell, late, wait, pause; };    // late: how many, one of them forgotten each two seconds. wait, pause: seconds
-
 // While core 3 writes down what was said, the two others need half as much time again. That may not make pictures late
 static float reserve(void) { return settings.speech ? 1.5f : 1.25f; }
-
-static void pace_late(struct pace *p, float ms, float turn)    // ms: for a picture, lately. If that is short, others are to blame, and no change helps
-{
-    if (++p->late < 3 || ms * 1.25f < (float)p->turns * turn) return;
-    if (p->cell < 8) p->cell *= 2;
-    else if ((float)p->turns * turn < 200) p->turns++;
-    p->late = 0;
-    if (!p->wait && p->pause < 1800) p->pause *= 2;            // else this is still the same trouble
-    p->wait = p->pause;
-}
-
-static void pace_second(struct pace *p, float ms, float turn)  // once a second. ms: for a picture that three cores have drawn. 0: there was none
-{
-    static bool odd;
-    if ((odd = !odd) && p->late) p->late--;
-    if (p->wait) p->wait--;
-    if (p->wait || p->late || !ms) return;
-    if (p->turns > p->least && ms * reserve() < (float)(p->turns - 1) * turn) p->turns--;
-    else if (p->cell > 4 && ms * reserve() < (float)p->turns * turn) p->cell /= 2;
-}
 
 // ---- the leader
 
@@ -304,8 +283,8 @@ static float toward(float from, float to, float up, float down)                 
     sound_start(&sound, (float)rate);
 
     const float turn = (float)(turn_time(1000) - turn_time(0)) / 1000000;              // of the monitor, in ms
-    const int least_turns = (int)ceilf(1000 / (float)settings.fps / turn - 0.05f);     // a monitor with 59.94 Hz is fast enough for 60
-    struct pace pace = { least_turns > 1 ? least_turns : 1, least_turns > 1 ? least_turns : 1, 8, 0, 0, 15 };
+    struct pace pace;
+    pace_start(&pace, settings.fps, turn);
     float power = 0, sum = 0, usual = 0, most = 0;             // usual, most: ms for a picture, lately
     int page = 0, pictures = 0, timed = 0;
     uint64_t last = clock_us(), second = last;
@@ -388,7 +367,7 @@ static float toward(float from, float to, float up, float down)                 
         pictures++;
         if (late) pace_late(&pace, usual, turn);
         const bool full = end - second >= 1000000;
-        if (full) pace_second(&pace, timed ? sum / (float)timed : 0, turn);
+        if (full) pace_second(&pace, timed ? sum / (float)timed : 0, turn, reserve());
         flow_quality(flow, pace.cell);
         alone me(status_lock);
         drawn.sound = heard;

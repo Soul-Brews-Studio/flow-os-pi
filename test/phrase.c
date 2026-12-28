@@ -280,7 +280,7 @@ static void test_voice(void)
     check(fits, "a pause of 1 to 19 seconds: two phrases, however long nobody speaks between them");
     static struct phrase p;
     static int16_t room[8 * SECOND];
-    int late[2];
+    int late[2], ended[2];
     for (int k = 0; k < 2; k++) {
         const int pause = k ? 1000 : 600;
         phrase_start(&p, 16000, room, 8 * SECOND);
@@ -290,8 +290,10 @@ static void test_voice(void)
             is = phrase_hear(&p, stereo() + at, length - at, &used);
         // behind the last voice are PHRASE_AFTER ms, then nothing may be missing of the pause
         late[k] = (int)((at - (int64_t)p.first - p.samples) * 1000 / RATE) + PHRASE_AFTER - pause;
+        ended[k] = p.ended - pause;
     }
     check(late[0] >= 0 && late[0] <= 20 && late[1] >= 0 && late[1] <= 20, "a pause of 600 or of 1000 ms is as long as it should be");
+    check(ended[0] >= 0 && ended[0] <= 20 && ended[1] >= 0 && ended[1] <= 20, "and it says how long ago the last word was over");
     // Somebody goes on just before the pause is over. The net knows that 160 ms later; until then the loudness has to be enough
     length = 0;
     quiet(1, 3), says(1), quiet(1.5, 3);

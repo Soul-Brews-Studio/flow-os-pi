@@ -89,7 +89,7 @@ static int run(char *line)                                     // returns the ex
         for (double end = seconds() + atof(line + 5); seconds() < end && s.state != SSH_OVER;) turn(50);
         return 0;
     }
-    if (!strcmp(line, "mirror")) {                             // what comes in goes out again
+    if (!strcmp(line, "mirror") || !strncmp(line, "swallow ", 8)) {                             // what comes in goes out again
         for (int n; (n = ssh_typed(&s, some, sizeof some)) >= 0;) {
             if (n) print(some, (size_t)n);
             else turn(100);
@@ -120,6 +120,7 @@ int main(int argc, char **argv)
     fcntl(1, F_SETFL, O_NONBLOCK);
 
     ssh_start(&s, &host, settings.ssh_key, settings.ssh_keys, numbers);
+    s.takes = "swallow ";                                      // what comes along with this command reaches it
     const double begin = seconds();
     while (s.state != SSH_OVER && !s.wants) {
         turn(100);

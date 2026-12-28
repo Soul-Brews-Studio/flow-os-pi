@@ -158,6 +158,31 @@ static void ssh_keys(void)
     check(!taken, "a broken key for ssh lets nobody in");
 }
 
+static struct settings of(const char *file) { struct settings s; memset(&s, 0xa5, sizeof s); settings_read(&s, file, strlen(file)); return s; }
+
+static void who_may_update(void)                               // update_key, the one line that lets somebody bring a new system
+{
+    #define OTHER "AAAAC3NzaC1lZDI1NTE5AAAAIBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB"
+    #define ALSO(c) "ssh_key = ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI" c "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA x\n"
+    struct settings s = of("ssh_key = ssh-ed25519 " KEY " me\n");
+    check(s.ssh_keys == 1 && !s.ssh_key[0].update && !*s.error, "who has a line ssh_key may not update");
+    s = of("update_key = ssh-ed25519 " KEY " me\n");
+    check(s.ssh_keys == 1 && s.ssh_key[0].update && !strcmp(s.ssh_key[0].name, "me"), "who has the line update_key may, and gets the shell");
+    s = of("update_key =\nssh_key =\n");
+    check(!s.ssh_keys && !*s.error, "two empty lines: nobody, and nothing is wrong");
+    s = of("ssh_key = ssh-ed25519 " KEY " me\nupdate_key = ssh-ed25519 " KEY " me\n");
+    struct settings t = of("update_key = ssh-ed25519 " KEY " me\nssh_key = ssh-ed25519 " KEY " me\n");
+    check(s.ssh_keys == 1 && s.ssh_key[0].update && t.ssh_keys == 1 && t.ssh_key[0].update && !*s.error && !*t.error, "one key in both lines, in any order: it is there once, and may update");
+    s = of("update_key = ssh-ed25519 " KEY " me\nupdate_key = ssh-ed25519 " OTHER " you\n");
+    check(s.ssh_keys == 1 && !strcmp(s.ssh_key[0].name, "me") && strstr(s.error, "line 2: update_key is one too many: there is room for 1"), "a second update_key is refused");
+    s = of(ALSO("B") ALSO("C") ALSO("D") ALSO("E") "update_key = ssh-ed25519 " KEY " me\n" ALSO("F"));
+    int may = 0;
+    for (int i = 0; i < s.ssh_keys; i++) may += s.ssh_key[i].update;
+    check(s.ssh_keys == 5 && may == 1 && s.ssh_key[4].update && strstr(s.error, "line 6: ssh_key is one too many: there is room for 4"), "four for the shell and one more to update, and a fifth is refused");
+    s = of("update_key = -----BEGIN OPENSSH PRIVATE KEY-----\n");
+    check(!s.ssh_keys && strstr(s.error, "update_key is the secret half"), "the secret half of a key is no update_key");
+}
+
 static void on_the_screen(void)
 {
     static const struct { const char *line, *shown; } lines[] = {      // NULL: all of it
@@ -253,6 +278,6 @@ int main(int argc, char **argv)
         if (!strcmp(got, files[i].wanted)) printf("ok %s\n", files[i].what);
         else printf("FAILED %s:\n  got    %s\n  wanted %s\n", files[i].what, got, files[i].wanted), failed = 1;
     }
-    if (argc == 1) numbers(), addresses(), ssh_keys(), on_the_screen(), line_ends();
+    if (argc == 1) numbers(), addresses(), ssh_keys(), who_may_update(), on_the_screen(), line_ends();
     return failed;
 }

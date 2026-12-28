@@ -32,12 +32,17 @@ run_mics() {
   clang++ -std=c++17 -fno-exceptions -fno-rtti -g -O1 -Wall -Wextra -fsanitize=address,undefined -fno-sanitize-recover=undefined -DRASPPI=4 -I"$CIRCLE/include" \
     -o mics /lab/test/mics.cpp mics-fiber.o mics-text.o && ./mics $((seconds ? 400 : 60))
 }
+run_times() {                                                   # how fast the Pi says that it is
+  clang++ -std=c++17 -fno-exceptions -fno-rtti -g -O1 -Wall -Wextra -fsanitize=address,undefined -fno-sanitize-recover=undefined -DRASPPI=4 -I"$CIRCLE/include" \
+    -o times /lab/test/times.cpp -lpthread && ./times
+}
 run_gomic() { python3 -B /lab/test/gomic.py; }                  # the emulated USB microphone, without a Pi
 run_server() { python3 -B /lab/test/speech-api.py; }            # tools/speech
 run_clients() {                                                 # ssh, with OpenSSH's client
   gcc $warnings -O2 -fsanitize=address,undefined -o ssh-server /lab/test/ssh-server.c gcc.a && python3 -B /lab/test/ssh.py ./ssh-server
 }
 run_language() { python3 -B /lab/test/ears-language.py; }       # tools/ears: which words follow each other
+run_gpu() { python3 -B /lab/tools/gpu-check.py 320x208 1280x720; }    # what "gpu" gives to the 3D part of a Pi 3, walked through record by record
 run_arm() { /lab/test/arm/run.sh "$out/arm-code"; }             # loops that only the Arm has, on an emulated Cortex-A72
 run_fuzzer() {
   mkdir "$1.seeds"
@@ -68,11 +73,13 @@ all run_test $(tests -v '^fuzz-\|^ssh-server$')
 all run_core core.sh
 all run_hat hat
 all run_mics microphones
+all run_times times
 all run_gomic gomic
 all run_server speech-api
 all run_clients ssh-clients
 all run_language ears-language
 all run_arm arm
+all run_gpu gpu
 # shellcheck disable=SC2046
 [ "$seconds" = 0 ] || all run_fuzzer $(tests '^fuzz-')
 [ "$failed" = 0 ] && echo "all passed" || echo "some failed"

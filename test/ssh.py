@@ -76,6 +76,10 @@ def commands():
     r = ssh(data=b"echo a\necho b\r\nnonsense\n\nstatus 7")
     check((r.returncode, r.stdout) == (7, b"a\nb\nnonsense?\n"), f"lines from a pipe, the last one without its end: {r.stdout} status {r.returncode}")
     check(ssh(data=b"").returncode == 0, "nothing from a pipe")
+    for n in (0, 1, 70000, 1500000):                           # what "try" gets on the Pi: a kernel
+        sent = random.Random(n).randbytes(n)
+        r = ssh("swallow it", data=sent)
+        check((r.returncode, r.stdout) == (0, sent), f"a command that takes its input gets all {n} bytes of it, and then the end")
     r = ssh("who", options=("-tt",))
     check(r.stdout == b"key of me, at a terminal\r\n", "a command at a terminal: its lines end with \\r\\n")
     check(ssh("x" * 199).stdout == b"x" * 199 + b"?\n", "the longest command")

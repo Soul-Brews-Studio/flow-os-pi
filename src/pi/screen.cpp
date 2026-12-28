@@ -1,6 +1,7 @@
 // The monitor. Its connector belongs to the firmware, which gives us memory and shows what is in it: a page. There are three of them,
 // so that nobody sees half of a picture: one is on the monitor, one is on its way there, and one gets drawn.
 #include "pi.h"
+#include "../core/pace.h"
 #include <circle/armv8mmu.h>
 #include <circle/bcm2835.h>
 #include <circle/bcmpropertytags.h>
@@ -67,23 +68,18 @@ static bool answers(uintptr_t at)
 static bool answers(uintptr_t) { return false; }
 #endif
 
-static double begin, length = 1000000 / 60.;                   // of turn 0 and of each turn, in us of clock_us. If nobody knows: 60 a second
-static double each_line, before;                               // us for a line, and from line 0 of the counter until a turn begins. each_line 0: by the clock
-static int output = 1;
+static struct turns turns = { 0, 1000000 / 60., 0, 0 };        // if nobody knows: 60 a second
+static int output = 1;                                         // the one whose lines count
 
-uint64_t turn_time(uint64_t n) { return (uint64_t)(begin + (double)n * length); }
-uint64_t turn_number(uint64_t us) { return us > begin ? (uint64_t)((us - begin) / length) : 0; }
+uint64_t turn_time(uint64_t n) { return turns_time(&turns, n); }
+uint64_t turn_number(uint64_t us) { return turns_number(&turns, us); }
 
-// No clock runs exactly like that of the monitor: some millionths of difference are a whole turn after some minutes. The counter tells where the
-// monitor really is, and we follow slowly. In the lowest and the highest lines it may stand still
 void turn_look(void)
 {
-    if (!each_line) return;
+    if (!turns.each_line) return;
     const uint64_t start = clock_us();
     const unsigned at = line(output);
-    if (clock_us() - start > 5 || at * each_line < length * 0.1 || at * each_line > length * 0.85) return;
-    const double turns = ((double)start - at * each_line + before - begin) / length, off = turns - floor(turns + 0.5);
-    if (off > -0.25 && off < 0.25) begin += off * length / 8;
+    if (clock_us() - start <= 5) turns_see(&turns, start, at);
 }
 
 static double middle(double *of, int n)                        // sorts them. The middle one is right even if some are far off
@@ -118,9 +114,9 @@ static void ask_monitor(void)
     const double turn = middle(some, LONG);
     if (turn < 1000 || turn > 50000) return;
     screen.turn = (unsigned)(turn + 0.5);
-    length = turn;
+    turns.length = turn;
     for (int i = 0; i < TIMES; i++) some[i] = (double)at[i] - i * turn;
-    begin = middle(some, TIMES);
+    turns.begin = middle(some, TIMES);
 
     static const int order[] = { 1, 0, 2 };
     for (int o : order) {                                      // does one of them go through its lines once in each turn?
@@ -129,15 +125,15 @@ static void ask_monitor(void)
             if (lines[i][o][1] > lines[i][o][0]) some[n++] = (double)(when[i][o][1] - when[i][o][0]) / (lines[i][o][1] - lines[i][o][0]);
         if (n < TIMES - 4) continue;
         const double us = middle(some, n);
-        for (int i = 0; i < TIMES; i++) some[i] = begin + i * turn - ((double)when[i][o][0] - lines[i][o][0] * us);
+        for (int i = 0; i < TIMES; i++) some[i] = turns.begin + i * turn - ((double)when[i][o][0] - lines[i][o][0] * us);
         const double usual = middle(some, TIMES);
         for (int i = 0; i < TIMES; i++) good += some[i] > usual - turn / 50 && some[i] < usual + turn / 50;
         if (good < TIMES - 4 || turn / us < 400 || turn / us > 4095) continue;
-        output = o, each_line = us, before = usual;
+        output = o, turns.each_line = us, turns.before = usual;
         say("screen: %u us for a turn of the monitor. Line counter %d says when one begins, %d lines each", screen.turn, o, (int)(turn / us + 0.5));
         return;
     }
-    length += length / 4096;                                   // a little longer: never two pages in one turn. So one of 4096 turns is one too many
+    turns.length += turns.length / 4096;                       // a little longer: never two pages in one turn. So one of 4096 turns is one too many
     say("screen: %u us for a turn of the monitor. The clock says when one begins: %s", screen.turn, counts ? "no line counter moves as it should" : "there is no line counter");
 }
 

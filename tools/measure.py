@@ -53,7 +53,7 @@ def row(name, before, looks):
 
 
 def advice(rows, looks, log):
-    """The table of issue #127"""
+    """What the table says, and what to try next"""
     first, last = rows[0], rows[-1]
     weak = "too little voltage" in log or (looks[-1]["weak"] or 0) > 0
     hot = "are too hot" in log or (looks[-1]["hot"] or 0) > 0
@@ -66,11 +66,11 @@ def advice(rows, looks, log):
         said.append(("FPS falls after some minutes" if a and b and b < a * .95 else "It gets too hot") + (", and it is too hot" if hot and a and b and b < a * .95 else "")
                     + (": a heat sink or a fan, and on a 3 A+ temp_soft_limit=70 under [pi3+] in config.txt." if hot else ", but the Pi says nothing of heat: look at the degrees and MHz."))
     if b is None: said.append("No picture was counted while it was quiet: be silent for a while.")
-    elif b >= goal * .98: said.append(f"FPS stays at {b:.0f}, as fast as wanted: drawing is fast enough. Nothing to try here; go on with #128 and #129.")
+    elif b >= goal * .98: said.append(f"FPS stays at {b:.0f}, as fast as wanted: drawing is fast enough. Nothing to try here.")
     elif b >= 30.5: said.append("FPS between 30 and 59: a picture stays for one turn of the monitor, the next for two, so it trembles. Try fps = 30 in flow.txt.")
     else: said.append("FPS of 30 or below: too much work for a picture. Try screen = 960x540 in flow.txt: 56 % of the pixels, softer letters.")
     c = last.get("speaking")
-    if b and c and c < b * .95: said.append(f"While somebody speaks it is slower: {c:.0f} and not {b:.0f}. See #128.")
+    if b and c and c < b * .95: said.append(f"While somebody speaks it is slower: {c:.0f} and not {b:.0f}.")
     return said
 
 
