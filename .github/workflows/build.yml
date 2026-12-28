@@ -25,7 +25,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: The tool box, with a compiler and QEMU
-        run: ./build tools
+        run: ./build tools || { sleep 60; ./build tools; }       # a download may fail once
       - name: Circle, both systems, and the card
         run: ./build
       - name: The parts, under sanitizers, and five seconds of random input for each
