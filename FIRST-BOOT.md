@@ -15,7 +15,8 @@ and a Raspberry Pi 3 Model A+.
    from here on. Something else stands there: see the table below. A golden line names the line of `flow.txt` with a mistake.
 5. Open `http://ADDRESS/log` in a browser (with `http://`, not `https://`) and load it again until it says `speech: ears.bin, 34.1 MB, is ready`, and if
    `words.bin` is on the card, too, `speech: words.bin, ... MB, helps it`. What somebody says before that waits until then, so its number of seconds is no
-   good. Neither line comes without `ears.bin` on the card: `tools/ears/get.sh ready`, then `./build card`.
+   good. Neither line comes without `ears.bin` on the card: `tools/ears/get.sh ready`, then copy
+   `.work/ears.bin` onto the card, beside `flow.txt`.
 6. **Say a Thai sentence**, half a metre away, then be quiet. The text comes onto the picture, and next to it stands how many seconds it took: note that number.
    The text comes, but the orb hardly moves: the voice is soft. `gain 18` in step 7 helps, or `gain = 18` in `flow.txt`.
 7. On the computer whose key is in `flow.txt`: `ssh ADDRESS`, and `yes` the first time. Type `mem`, `mic`, `times`, then `exit`.
