@@ -2,7 +2,7 @@
 """update-pi.py 3a+|4 PART...: a new system over ssh, in an emulated Pi with the card from "./build card". Parts: tries refuse keep script hang alone speed,
 and cuts: the power goes off after each single write to the card, which takes long. Without a part: refuse tries keep script hang.
 3a+ needs a Wi-Fi chip that answers, and the emulator of this repository has none"""
-import hashlib, importlib.machinery, importlib.util, os, pathlib, re, struct, subprocess, sys, time
+import hashlib, importlib.machinery, importlib.util, json, os, pathlib, re, struct, subprocess, sys, time
 board, *parts = sys.argv[1:]; parts = [p for p in parts if p != "quick"] and parts or [*parts, "refuse", "tries", "keep", "script", "hang"]
 lab = pathlib.Path(__file__).resolve().parent.parent; NAME = os.environ.setdefault("FLOW_OS_NAME", "flow-os-test-update")
 os.environ.setdefault("FLOW_OS_VIEW", "6416"); sys.dont_write_bytecode = True
@@ -24,11 +24,15 @@ def ssh(*command, key="update-key", data=b"", seconds=120):
     return r.returncode, (r.stdout + r.stderr).decode(errors="replace").strip()
 def try_it(data, sha=None, **more):
     net(); t = time.time(); r = ssh("try", sha or hashlib.sha256(data).hexdigest(), data=data, **more); say(f"try: exit {r[0]} after {time.time()-t:.1f} s: {r[1]}"); return r
+def state():
+    """for a Pi that may start again at this moment: a question that gets lost costs 5 s. pi.state() waits for half a minute without a line of the log,
+    and on a busy computer the new start writes some while it reads the model: more than 100 s went by like that, although the Pi was back after 16"""
+    return json.loads(pi.ask("state", 5))
 def wait_version(v, seconds=120, up=1e9):
     t = time.time()
     while time.time() - t < seconds:
         try:
-            s = pi.state()
+            s = state()
             if s["version"] == v and s["up"] < up and s["screen"]["fps"]: return s
         except SystemExit: pass
         except Exception as e: pass
@@ -61,7 +65,7 @@ def back_alone(what, seconds):
     """the system from the card starts again, and nobody has touched the power switch"""
     t = time.time(); s = None
     while time.time() - t < seconds:                     # the old one may still answer before it leaves: the new start has a smaller "up"
-        try: s = pi.state()
+        try: s = state()
         except (Exception, SystemExit): s = None
         if s and s["version"] == VERSION and s["up"] < time.time() - t + 1: break
         time.sleep(1); s = None
