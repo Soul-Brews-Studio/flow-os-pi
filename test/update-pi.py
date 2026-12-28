@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """update-pi.py 3a+|4 PART...: a new system over ssh, in an emulated Pi with the card from "./build card". Parts: tries refuse keep script hang alone speed,
-and cuts: the power goes off after each single write to the card, which takes long. Without a part: refuse tries keep script hang"""
+and cuts: the power goes off after each single write to the card, which takes long. Without a part: refuse tries keep script hang.
+3a+ needs a Wi-Fi chip that answers, and the emulator of this repository has none"""
 import hashlib, importlib.machinery, importlib.util, os, pathlib, re, struct, subprocess, sys, time
 board, *parts = sys.argv[1:]; parts = [p for p in parts if p != "quick"] and parts or [*parts, "refuse", "tries", "keep", "script", "hang"]
 lab = pathlib.Path(__file__).resolve().parent.parent; NAME = os.environ.setdefault("FLOW_OS_NAME", "flow-os-test-update")
