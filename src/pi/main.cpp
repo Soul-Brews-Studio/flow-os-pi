@@ -25,7 +25,12 @@
 
 struct settings settings;
 
-uint64_t clock_us(void) { return CTimer::GetClockTicks64(); }
+uint64_t clock_us(void)                                        // in two parts: all of it times a million is too large a number after some days
+{
+    uint64_t count, rate;
+    asm volatile("isb; mrs %0, cntpct_el0; mrs %1, cntfrq_el0" : "=r"(count), "=r"(rate));
+    return count / rate * 1000000 + count % rate * 1000000 / rate;
+}
 static uint64_t begin;                                         // the clock goes on when the system starts again
 uint32_t now(void) { return (uint32_t)((clock_us() - begin) / 1000); }
 uint32_t ago(uint32_t when) { uint32_t ms = now() - when; return ms > UINT32_MAX - 1000 ? 0 : ms; }
