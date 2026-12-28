@@ -170,8 +170,13 @@ static void written(uint32_t waited);
 static unsigned stopped, stopped_at, more_pieces;              // after a guess that was wrong: how many pieces the cores still finish
 static unsigned all_pieces(void) { unsigned n = 0; for (auto &p : pieces) n += p; return n; }
 void times_guess(bool well) { (well ? right : vain)++; if (!well) stopped = 1, stopped_at = all_pieces(); }
+static bool begun;                                             // each writing says so, and only then come its pieces
+static unsigned begun_at;
+void times_begin(void) { begun = true, begun_at = all_pieces(); }
 void times_phrase(uint32_t waited, uint32_t)                   // from the last word until the writing began
 {
+    if (!begun || all_pieces() == begun_at) wrong("phrase %u is written, and %s", written_down + 1, begun ? "nobody has worked for it" : "nobody said that it begins");
+    begun = false;
     written_down++;
     written(waited);
 }
