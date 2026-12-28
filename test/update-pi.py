@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""update-pi.py 3a+|4 PART...: a new system over ssh, in an emulated Pi with the card from "./build card". Parts: tries refuse keep script speed, and cuts:
-the power goes off after each single write to the card, which takes long. Without a part: refuse tries keep script"""
-import hashlib, importlib.machinery, importlib.util, os, pathlib, re, subprocess, sys, time
-board, *parts = sys.argv[1:]; parts = [p for p in parts if p != "quick"] and parts or [*parts, "refuse", "tries", "keep", "script"]
+"""update-pi.py 3a+|4 PART...: a new system over ssh, in an emulated Pi with the card from "./build card". Parts: tries refuse keep script hang alone speed,
+and cuts: the power goes off after each single write to the card, which takes long. Without a part: refuse tries keep script hang"""
+import hashlib, importlib.machinery, importlib.util, os, pathlib, re, struct, subprocess, sys, time
+board, *parts = sys.argv[1:]; parts = [p for p in parts if p != "quick"] and parts or [*parts, "refuse", "tries", "keep", "script", "hang"]
 lab = pathlib.Path(__file__).resolve().parent.parent; NAME = os.environ.setdefault("FLOW_OS_NAME", "flow-os-test-update")
 os.environ.setdefault("FLOW_OS_VIEW", "6416"); sys.dont_write_bytecode = True
 loader = importlib.machinery.SourceFileLoader("run", str(lab / "run")); pi = importlib.util.module_from_spec(importlib.util.spec_from_loader("run", loader)); loader.exec_module(pi)
@@ -36,23 +36,35 @@ def wait_version(v, seconds=120, up=1e9):
 def net(seconds=90): pi.wait_for(lambda: pi.state()["wifi" if board == "3a+" else "ethernet"]["address"], seconds, "address")
 def awake():                                            # the part before may have ended with the power off
     if not pi.powered(): pi.power_on(); wait_version(VERSION)
-def works(tag, start=0):
-    """orb, microphone, speech, network"""
-    pi.wait_for(lambda: "is ready" in pi.serial()[start:], 400, "speech model"); net()
+def works(tag, start=0, words=True):
+    """orb, microphone, network, and words: speech. For that the model has to come from the card, which takes a minute or more here"""
+    if words: pi.wait_for(lambda: "is ready" in pi.serial()[start:], 400, "speech model")
+    net()
     s = pi.state(); a = s["screen"]["frames"]; m = s["mic"]["frames"]; time.sleep(2); s = pi.state()
     say(f"{tag}: version {s['version']} up {s['up']} s, orb {s['screen']['fps']} fps, {s['screen']['frames']-a} new pictures, mic {s['mic']['name']!r} {s['mic']['frames']-m} new frames, update {s['update']}")
     moves = s["screen"]["frames"] > a and s["mic"]["frames"] > m
-    before = s["speech"]["phrases"]; pi.say(str(lab / "test/moon.wav")); end = time.time() + 300; text = ""
+    before = s["speech"]["phrases"]; end = time.time() + 300 * words; text = ""
+    if words: pi.say(str(lab / "test/moon.wav"))
     while time.time() < end and not text:                # only what was said now: an older sentence says nothing about this moment
         q = "".join(x for x in re.split(r"(?m)^(?=\d+: )", pi.ask("said", 60)) if (n := re.match(r"\d+", x)) and int(n[0]) > before)
         text = q if any("\u0e00" <= c <= "\u0e7f" for c in q) else ""; time.sleep(.5)
-    r = ssh("net"); tell(moves and text and not r[0], f"{tag}: version {s['version']}, the orb moves, the microphone hears, ssh answers ({r[1].splitlines()[0] if r[1] else r}), and it writes down: {text.strip() or 'NOTHING'}")
+    r = ssh("net"); wrote = f", and it writes down: {text.strip() or 'NOTHING'}" if words else ""
+    tell(moves and (text or not words) and not r[0], f"{tag}: version {s['version']}, the orb moves, the microphone hears, ssh answers ({r[1].splitlines()[0] if r[1] else r}){wrote}")
 def begin(**k):
     pi.rm(); pi.new("--board", board, *k.get("hat", ("--hat", "2") if board == "3a+" else ()))
     pi.inside("ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "updater", "-f", "/pi/update-key")
     pi.settings(f"update_key = {(pi.RUN / 'update-key.pub').read_text().strip()}")
     pi.power_on(); pi.wait_for(lambda: pi.PROMPT in pi.serial(), 60, "shell"); wait_version(VERSION)
     if k.get("nomic", board == "3a+"): pi.qmp("device_del", id="mic"); time.sleep(1)
+def back_alone(what, seconds):
+    """the system from the card starts again, and nobody has touched the power switch"""
+    t = time.time(); s = None
+    while time.time() - t < seconds:                     # the old one may still answer before it leaves: the new start has a smaller "up"
+        try: s = pi.state()
+        except (Exception, SystemExit): s = None
+        if s and s["version"] == VERSION and s["up"] < time.time() - t + 1: break
+        time.sleep(1); s = None
+    return tell(s and not s["update"]["tried"], f"{what}: " + (f"{time.time() - t:.0f} s later version {VERSION} is there again by itself, up {s['up']} s" if s else f"nobody is there after {seconds} s"))
 def log(): print(pi.ask("log", 60))
 def card(): return pi.inside("mdir", "-i", "/pi/card.img@@4M", "::", check=False).stdout
 def on_card(name):
@@ -127,7 +139,7 @@ if __name__ == "__main__":
             awake()
             for n in range(1, 4):
                 v, new = other(n); start = len(pi.serial()); r = try_it(new); assert r[0] == 0, r
-                t = time.time(); s = wait_version(v); tell(s["update"] == {"tried": True, "kept": False}, f"try {n}: version {v} answers {time.time()-t:.1f} s later, up {s['up']} s"); works(f"try {n}", start)
+                t = time.time(); s = wait_version(v); tell(s["update"] == {"tried": True, "kept": False}, f"try {n}: version {v} answers {time.time()-t:.1f} s later, up {s['up']} s"); works(f"try {n}", start, n == 3)          # the third system in a row: if that one can write, so can the others
             log(); pi.picture("seen.png"); shutil.copy(pi.RUN / "seen.png", W / "tried.png")
             pi.power_off(); same = on_card(base + ".img") == image and not on_card(base + ".old"); pi.power_on(); s = wait_version(VERSION); tell(same, f"nothing of it is on the card, and after the power switch it is version {s['version']} again")
         if "keep" in parts:
@@ -147,6 +159,16 @@ if __name__ == "__main__":
                 cut = "cut" in f; (W / f).unlink(); s = wait_version(VERSION if cut else v)
                 tell(bool(r.returncode) == cut, f"tools/update.sh with {'a kernel that is cut off' if cut else 'a new kernel'}: exit {r.returncode}, {(r.stdout + r.stderr).strip().splitlines()[-1]}; now it is version {s['version']}")
             pi.power_off(); pi.power_on(); tell(True, f"after the power switch: version {wait_version(v)['version']}")
+        if "hang" in parts:                                  # the watchdog of the chip
+            pi.power_off(); begin(); net(); v, new = other(8); r = try_it(new[:8] + struct.pack("<I", 0x14000000) + new[12:]); assert not r[0], r             # "b ."
+            back_alone("a new system that hangs in its third instruction", 90)
+            net(); start = len(pi.serial()); r = try_it(new); assert not r[0], r
+            s = wait_version(v); net(); ssh("state"); time.sleep(20); s = pi.state(); tell(s["version"] == v and s["up"] > 20, f"one that runs is not bitten: version {s['version']}, up {s['up']} s")
+            try: pi.ask("crash", 5)
+            except (Exception, SystemExit): pass
+            back_alone("and then it crashes", 90)
+        if "alone" in parts:
+            awake(); net(); v, new = other(8); r = try_it(new); assert not r[0], r; wait_version(v); back_alone("nobody comes in with the key", 360)
         if "cuts" in parts:
             awake(); pi.power_off(); kernels = {n: other(n) for n in (7, 8)}; whole = {sha(image): "OLD", sha(kernels[7][1]): "V7", sha(kernels[8][1]): "V8", sha(b""): "empty"}; versions = {"OLD": VERSION, "V7": kernels[7][0], "V8": kernels[8][0]}
             names = {base + e: e for e in (".img", ".old", ".new")}

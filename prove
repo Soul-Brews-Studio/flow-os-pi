@@ -10,6 +10,8 @@ PROVE_NAME=flow-os-other: the containers get names that begin with this and not 
 
 The USB part plugs things in and out many times. On a busy computer it can meet one of the "Known limits" in README.md: then run it again.
 
+update is test/update-pi.py, which can also be started alone; what else it says is in update.txt, beside results.txt.
+
 It ends with 0 only if every line of both results.txt says ok. Takes about 10 minutes for each board, and a few hundred MB of memory.
 """
 import concurrent.futures, importlib.machinery, importlib.util, json, math, os, pathlib, random, re, shutil, socket, statistics, struct, subprocess, sys, threading, time
