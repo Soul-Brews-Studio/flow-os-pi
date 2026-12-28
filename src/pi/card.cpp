@@ -180,13 +180,23 @@ static bool name_drop(const char *path, const struct entry *e)                  
     return entry_point(e, 0, 0) && card_ok(f_unlink(path));
 }
 
-bool card_rename(const char *from, const char *to)             // there is no file with the new name
+// There is no file with the new name, or an empty one. Not with f_rename: a long name is several entries, and they can lie in two sectors. With the power off
+// between these, a short name would stay that nobody looks for, and it would still mean the data of the file. So the old name loses the data first
+static bool name_move(const char *from, const char *to)
+{
+    FIL f;
+    struct entry had, gets;
+    return card_ok(f_open(&f, to, FA_WRITE | FA_CREATE_ALWAYS)) && card_ok(f_close(&f)) && entry_find(from, &had) && had.first && entry_find(to, &gets)
+        && entry_point(&gets, had.first, had.size) && name_drop(from, &had);
+}
+
+bool card_rename(const char *from, const char *to)
 {
     awake stay;
     char a[80], b[80];
     in_folder(a, from, "");
     in_folder(b, to, "");
-    return works && card_ok(f_rename(a, b));
+    return works && name_move(a, b);
 }
 
 const char *card_settle(const char *name)
@@ -209,8 +219,7 @@ const char *card_settle(const char *name)
         old = { };
     }
     if (!old.first && fresh.first && fresh.size) {             // it was written to its end, or its entry would not say how long it is
-        if (old.sector) card_ok(f_unlink(path[1]));
-        if (!card_ok(f_rename(path[2], path[1]))) return no_answer;
+        if (!name_move(path[2], path[1])) return no_answer;
         fresh = { };
     }
     if (fresh.sector && !card_ok(f_unlink(path[2]))) return no_answer;             // nobody else has its data
