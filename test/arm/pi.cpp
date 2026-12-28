@@ -134,7 +134,7 @@ static int bad;                                                // the firmware r
 static long seen_page, drawn_page, unseen;                     // the page on the monitor; the one that gets drawn; so many were drawn where nobody sees them, after a "no"
 static long held[8], last_seen;                                // so many pictures stayed for 0, 1, 2 ... real turns
 static long page_before, torn;                                 // on the monitor until its next turn begins; so many parts of pictures were drawn into the page that it showed just then
-static int no_each, questions;                                 // the firmware refuses one page of so many
+static int no_each, busy_each, questions;                      // the firmware refuses one page of so many; or takes it 1.1 turns later, as somebody else has asked it something
 static long on_monitor(void) { return us < (double)last_seen * turn ? page_before : seen_page; }
 
 static uint32_t registers[4];
@@ -149,6 +149,7 @@ u32 read32(uintptr_t at)
 bool CBcmPropertyTags::GetTags(void *what, unsigned)
 {
     auto m = (uint32_t *)what;
+    if (m[0] == 0x48009 && busy_each && ++questions % busy_each == 0) pass(1.1 * turn);
     const long next = (long)(us / turn) + 1;
     if (bad == -1 || m[0] == (uint32_t)bad) return unseen += bad && drawn_page != seen_page, false;
     if (m[0] == 0x48009 && no_each && ++questions % no_each == 0) return false;
@@ -361,7 +362,13 @@ static void refusals(void)                                     // a firmware tha
         check(!torn && pictures() > 1150, "a firmware that answers %s and says no to one page of 50: %ld other pictures in 20 s, and %ld parts of them were drawn into the page on the monitor",
               i ? "when the page has changed" : "at once", pictures(), torn);
     }
-    call = 50, leads = false;
+    for (int i = 0; i < 2; i++) {
+        work = i ? 11000 : 5000, call = 50, wait(10e6);
+        busy_each = 50, torn = 0, watch(20), busy_each = 0;
+        check(!torn && pictures() > 1150, "a firmware that answers at once, but one time of 50 it has something else to do for more than a turn, %d ms for a picture: %ld pictures in 20 s, and %ld parts of them "
+              "were drawn into the page on the monitor", (int)(work / 1000), pictures(), torn);
+    }
+    leads = false;
 }
 
 static void sentences(void)                                    // the later ones get as much help between two pictures as the first

@@ -398,12 +398,15 @@ static float toward(float from, float to, float up, float down)                 
         const bool flipped = screen_flip(page);
         const uint32_t answer = (uint32_t)(clock_us() - asked);
         times_flip(answer);
+        // A slow answer after many quick ones: the question had to wait for somebody else's, and the firmware has taken this page only now. Another one in the
+        // same turn would take its place, and the picture after that would be drawn into the page on the monitor
+        const uint64_t taken = quick > 30 && (float)answer > turn * 500 ? asked + answer : asked;
         if ((float)answer > turn * 500) waits = true;
         quick = (float)answer < turn * 60 ? quick + 1 : 0;     // between them: it was asked shortly before the page changed
         if (quick > 30) waits = false;                         // one quick answer says nothing, and to wait for a flip that is not slow does no harm
         if (waits) changed = clock_us();
         const uint64_t before = shown_at;
-        shown_at = turn_number(asked + (uint64_t)(turn * 100));    // the clock follows the monitor and may have gone back a little
+        shown_at = turn_number(taken + (uint64_t)(turn * 100));    // the clock follows the monitor and may have gone back a little
         const bool odd = shown_at != planned;
         times_held((unsigned)(shown_at - before), odd);        // for the page before this one
         if (flipped) seen = page, page = (page + 1) % screen.pages;

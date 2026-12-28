@@ -102,6 +102,20 @@ static void the_pace(void)
     }
     check(back, "up to 15 ms for a picture: some late ones, and half a minute later it is back at 60 a second");
 
+    char what[200];
+    for (int minutes = 60; minutes >= 20; minutes -= 40) {     // now and then something makes the pictures too slow for a second. 12 ms for one otherwise
+        p = started(60, 60);
+        int quick = 0;
+        enum { TIME = 10 * 3600 };
+        for (int s = 1; s <= TIME; s++) {
+            if (s % (minutes * 60) == 0) for (int i = 0; i < 3; i++) pace_late(&p, 15, 16.7f);
+            pace_second(&p, 12, 16.7f);
+            quick += p.turns == 1;
+        }
+        snprintf(what, sizeof what, "one bad second each %d minutes, for ten hours: 60 a second for %d %% of the time", minutes, quick * 100 / TIME);
+        check(quick > TIME / 100 * 95, what);
+    }
+
     p = started(60, 60);
     bool enough = true, known = true;
     for (float ms = 1; ms < 60; ms += 0.1f) {
@@ -125,6 +139,13 @@ static void the_pace(void)
     p = started(60, 60);
     for (int i = 0; i < 100; i++) pace_late(&p, 3, 16.7f);
     check(p.turns == 1 && p.cell == 8, "short pictures that come late: others are to blame, and it stays as it is");
+    p = started(60, 60);
+    for (int i = 0; i < 3; i++) pace_late(&p, 15, 16.7f);
+    for (int i = 0; i < 100; i++) pace_late(&p, 12, 16.7f);
+    int seconds = 0;
+    while (p.turns > 1 && seconds < 1000) pace_second(&p, 12, 16.7f), seconds++;
+    snprintf(what, sizeof what, "too slow once, and then 100 late ones for which others are to blame: 60 a second again after %d seconds", seconds);
+    check(seconds <= 40, what);
     for (int i = 0; i < 10000; i++) pace_late(&p, 1e6f, 16.7f);
     check(p.turns * 16.7f >= 200 && p.turns * 16.7f < 217, "never rarer than five a second");
 }

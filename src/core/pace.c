@@ -19,12 +19,13 @@ void pace_start(struct pace *p, int fps, float turn)
 {
     const int least = (int)ceilf(1000 / (float)fps / turn - 0.05f);                // a monitor with 59.94 Hz is fast enough for 60
     p->turns = p->least = least > 1 ? least : 1;
-    p->cell = 8, p->late = p->wait = 0, p->pause = 15, p->share = p->failed = 1, p->odd = false;
+    p->cell = 8, p->late = p->wait = 0, p->pause = 15, p->share = p->failed = 1, p->seconds = 0;
 }
 
 void pace_late(struct pace *p, float ms, float turn)           // if that is short, others are to blame, and no change helps
 {
-    if (++p->late < 3 || ms * 1.25f < (float)p->turns * turn) return;
+    if (p->late < 3) p->late++;                                // no more: each of them holds up a faster pace for two seconds
+    if (p->late < 3 || ms * 1.25f < (float)p->turns * turn) return;
     if (p->cell < 8) p->cell *= 2, p->failed = p->share;
     else if ((float)p->turns * turn < 200) p->turns++;
     p->late = 0;
@@ -33,12 +34,14 @@ void pace_late(struct pace *p, float ms, float turn)           // if that is sho
 }
 
 // It comes back to a faster pace if a tenth of the time would be left. If that was a mistake it notices soon, and waits twice as long for the next try.
+// While all goes well that gets shorter again, or after some hours each bad second would cost half an hour: by a second in 16, so it never goes to and fro often.
 // Finer pictures take longer, nobody knows how much: a third has to be left. If they were too slow once, it tries them again only when pictures have become
 // cheaper by a tenth: each try costs some late ones
 void pace_second(struct pace *p, float ms, float turn)
 {
-    if ((p->odd = !p->odd) && p->late) p->late--;
+    if (++p->seconds % 2 && p->late) p->late--;
     if (p->wait) p->wait--;
+    else if (p->seconds % 16 == 0 && p->pause > 15) p->pause--;
     if (p->wait || p->late || !ms) return;
     const float share = ms / ((float)p->turns * turn);
     if (p->turns > p->least && ms * 1.1f < (float)(p->turns - 1) * turn) p->turns--;

@@ -21,7 +21,7 @@ bool turns_see(struct turns *t, uint64_t us, unsigned line);   // at this time t
 struct pace {
     int turns, least, cell, late, wait, pause;                 // late: how many, one of them forgotten each two seconds. wait, pause: seconds
     float share, failed;                                       // of its time that a picture took before the last try of finer ones, and before one that failed
-    bool odd;
+    unsigned seconds;                                          // since the start
 };
 void pace_start(struct pace *p, int fps, float turn);          // fps: at most so many pictures a second. turn: ms
 void pace_late(struct pace *p, float ms, float turn);          // ms: for a picture, lately
