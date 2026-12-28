@@ -21,7 +21,7 @@ tools/phrases/rooms.py change before.tsv after.tsv                     # which g
 ```
 
 FOLDER has WAV files (16000 Hz, mono). We took the first 120 of the Thai test set of [FLEURS](https://huggingface.co/datasets/google/fleurs) (Google, CC-BY-4.0). No sound
-is in git. It needs `.work/ears.bin` and `.work/words.bin` ([tools/ears/](../ears)) and clang or gcc.
+is in git. It needs clang or gcc, and `.work/ears.bin` and `.work/words.bin` ([tools/ears/](../ears)): with `-c` it does without these two.
 
 How to read its table: *whole* is the noisy sentence as it is, given to the model without the cutter. If a word is missing there as well, the model is to
 blame; if it is missing only after the cut, that is *by the cutter*. *0.3 s missing* does not need the model at all: so much voice is in no phrase. *early
