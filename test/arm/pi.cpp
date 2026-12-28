@@ -324,6 +324,8 @@ static void slow_flips(bool lines)                             // nobody knows y
     }
     call = 50;
     steady(60, 20, 30, 2, "a firmware that answers at once");
+    call = 6500;
+    steady(60, 5, 60, 1, "a firmware that needs 6.5 ms for each answer, whatever the monitor does"), steady(60, 12, 30, 2, "the same");
     if (lines) return;
     // Without a counter our clock is a little slow, on purpose, and about once a minute that of the monitor passes it. One picture stays longer then, no more
     work = 5000, call = -20;
@@ -352,6 +354,14 @@ static void mixed_answers(void)
             left = 0, leads = false;
         }
     call = 50, other_answer = 0;
+    // Four pictures are late in little more than a second because of something else, and somebody else's question holds up the answer of the last one as well
+    plug(60, true);
+    work = 12000, lead_again(), wait(30e6);
+    const auto shown = [] { for (const long n = pictures(); pictures() == n; ) wait(100); };
+    for (int i = 0; i < 4; i++) wait(3e5), shown(), work = 18000, call = i < 3 ? 50 : 6000, shown(), work = 12000, call = 50;
+    watch(20);
+    check(held[1] >= 20 * 60 - 3, "four pictures are late, and one answer is held up as well: %ld of the next %ld stay for 1 turns", held[1], pictures());
+    leads = false;
 }
 
 static void refusals(void)                                     // a firmware that says no, or nothing: then the pictures have to come all the same

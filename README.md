@@ -7,8 +7,8 @@
 There is no Linux on it, and no other operating system. One program of 1.5 MB drives the monitor, USB, the microphone, Ethernet, Wi-Fi and the SD card
 itself, and writes down in Thai what you say. One card starts two boards: a **Raspberry Pi 4 Model B** and a **Raspberry Pi 3 Model A+** (2018, 512 MB).
 
-> **One real 3 A+ with the microphone HAT has started it and shown the orb** (28 December 2026). How fast it is there nobody has measured yet, and the Pi 4
-> has only run in an emulator (QEMU). [FIRST-BOOT.md](FIRST-BOOT.md) says what to look at, in which order, and what each sign means.
+> **One real 3 A+ with the microphone HAT has started an earlier version and shown the orb** (28 December 2026). How fast it is there nobody has measured yet.
+> Everything since then, and all of the Pi 4, has only run in an emulator (QEMU). [FIRST-BOOT.md](FIRST-BOOT.md) says what to look at, in which order, and what each sign means.
 
 No Pi at hand? [The same system runs in your browser](https://soul-brews-studio.github.io/flow-os-wasm/)
 ([its code](https://github.com/Soul-Brews-Studio/flow-os-wasm)).
