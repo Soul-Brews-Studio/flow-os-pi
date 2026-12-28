@@ -116,6 +116,19 @@ static void the_pace(void)
         check(quick > TIME / 100 * 95, what);
     }
 
+    int longest = 0;
+    for (int bad = 5; bad < 400; bad += 5) {                   // the quick pace goes well for so many seconds each time, and then it is too fast
+        p = started(60, 60);
+        for (int s = 0, quick = 0, slow = 0; s < 48 * 3600; s++) {
+            quick = p.turns == 1 ? quick + 1 : 0, slow = p.turns == 1 ? 0 : slow + 1;
+            if (quick == bad) for (int i = 0; i < 3; i++) pace_late(&p, 15, 16.7f);
+            pace_second(&p, 12, 16.7f);
+            longest = slow > longest ? slow : longest;
+        }
+    }
+    snprintf(what, sizeof what, "too fast again and again, for two days: the next try comes after %d minutes at the latest", (longest + 30) / 60);
+    check(longest <= 1800, what);
+
     p = started(60, 60);
     bool enough = true, known = true;
     for (float ms = 1; ms < 60; ms += 0.1f) {

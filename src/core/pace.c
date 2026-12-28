@@ -29,7 +29,7 @@ void pace_late(struct pace *p, float ms, float turn)           // if that is sho
     if (p->cell < 8) p->cell *= 2, p->failed = p->share;
     else if ((float)p->turns * turn < 200) p->turns++;
     p->late = 0;
-    if (!p->wait && p->pause < 1800) p->pause *= 2;            // else this is still the same trouble
+    if (!p->wait) p->pause = p->pause < 900 ? 2 * p->pause : 1800;                 // else this is still the same trouble
     p->wait = p->pause;
 }
 

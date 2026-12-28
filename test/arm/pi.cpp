@@ -323,6 +323,14 @@ static void slow_flips(bool lines)                             // nobody knows y
     }
     call = 50;
     steady(60, 20, 30, 2, "a firmware that answers at once");
+    if (lines) return;
+    // Without a counter our clock is a little slow, on purpose, and about once a minute that of the monitor passes it. One picture stays longer then, no more
+    work = 5000, call = -20;
+    lead_again(), wait(30e6), watch(600);
+    const int times = 600 * 60 / 4096;
+    check(held[2] >= times && held[2] <= times + 1 && held[1] + 2 * held[2] >= 600 * 60 - 1,
+          "ten minutes without a counter, and the firmware answers when the page has changed: the monitor passes our clock %d times, and %ld pictures stay for 2 turns", times, held[2]);
+    leads = false, call = 50;
 }
 
 // Some answers come at once and some late, because of the firmware or because somebody else has asked it something. Pictures that are ready in time stay steady
