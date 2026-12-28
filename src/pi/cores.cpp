@@ -403,6 +403,7 @@ static float toward(float from, float to, float up, float down)                 
         // way, and the firmware has taken this page only now. Another one in the same turn would take its place, and the picture after that would be drawn into the
         // page on the monitor
         const uint64_t taken = quick > 30 && (float)answer > turn * 1030 ? asked + answer : asked;
+        const bool once = quick > 0;                           // the answer before was a quick one: if this one is not, somebody else's question has held it up
         if ((float)answer > turn * 500) waits = true;
         quick = (float)answer < turn * 60 ? quick + 1 : 0;     // between them: it was asked shortly before the page changed
         if (quick > 30) waits = false;                         // one quick answer says nothing, and to wait for a flip that is not slow does no harm
@@ -417,7 +418,7 @@ static float toward(float from, float to, float up, float down)                 
 
         if (!writes) sum += took, timed++;
         pictures++;
-        if (late && !writes) pace_late(&pace, lately, turn);
+        if (late && !writes) pace_late(&pace, lately + (waits || once ? 0 : (float)answer / 1000), turn);        // a firmware may also need some ms for each answer
         // Pictures that take longer than those of the last phrase, because of another look, may be in time and leave nothing for the text. If they are
         // not late it has to be clearer than at the start of a phrase, or those that are near the limit would change in the middle of it
         else if (const int more = writes ? pace_writing(&pace, late ? lately : lately * 0.92f, 0, waits ? turn / 4 : 0, turn) : 0; more > slow) slow = more;
