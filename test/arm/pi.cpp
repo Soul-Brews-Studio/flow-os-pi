@@ -133,6 +133,9 @@ static bool has_lines;
 static int bad;                                                // the firmware refuses this question, or all of them: -1
 static long seen_page, drawn_page, unseen;                     // the page on the monitor; the one that gets drawn; so many were drawn where nobody sees them, after a "no"
 static long held[8], last_seen;                                // so many pictures stayed for 0, 1, 2 ... real turns
+static long page_before, torn;                                 // on the monitor until its next turn begins; so many parts of pictures were drawn into the page that it showed just then
+static int no_each, questions;                                 // the firmware refuses one page of so many
+static long on_monitor(void) { return us < (double)last_seen * turn ? page_before : seen_page; }
 
 static uint32_t registers[4];
 uintptr_t played_io;
@@ -148,7 +151,8 @@ bool CBcmPropertyTags::GetTags(void *what, unsigned)
     auto m = (uint32_t *)what;
     const long next = (long)(us / turn) + 1;
     if (bad == -1 || m[0] == (uint32_t)bad) return unseen += bad && drawn_page != seen_page, false;
-    if (m[0] == 0x48009) seen_page = m[4] / 720;
+    if (m[0] == 0x48009 && no_each && ++questions % no_each == 0) return false;
+    if (m[0] == 0x48009) page_before = on_monitor(), seen_page = m[4] / 720;
     if (m[0] == 0x48003) m[18] = 32, m[30] = 1 << 20, m[31] = m[8] * m[9] * 4, m[35] = m[8] * 4;
     if (m[0] == 0x4800e) pass((double)next * turn + 20 - us);
     if (m[0] == 0x48009) {
@@ -175,7 +179,7 @@ static void plug(double hz, bool lines)
 static double work;                                            // us for a picture with the coarsest soft parts, on one core
 static double more[4];                                         // us that a part takes longer on purpose: what is before the steps, and the steps
 static int fine = 8;
-static bool two;                                               // this picture is drawn by two cores, as it was begun while core 3 writes down text
+static bool two;                                               // this picture is drawn by two cores, as it was begun while core 3 writes down text. It comes back when the text is there
 struct flow { int none; };
 size_t flow_size(int, int) { return sizeof(struct flow); }
 struct flow *flow_start(void *memory, int, int) { return (struct flow *)memory; }
@@ -184,7 +188,7 @@ static unsigned printed, seen_first;                           // pictures until
 void flow_over(struct flow *, void (*words)(void *, uint32_t *, size_t, int, int, int), void *) { if (!words && !seen_first) seen_first = 1 + picture().frames - printed; }
 void flow_frame(struct flow *, const struct flow_look *, uint32_t *to, size_t) { two = speech_thinks(), drawn_page = (to - screen_page(0)) / (1280 * 720), pass(work / 100 + more[0]); }
 int flow_pieces(const struct flow *, int) { return 10; }
-void flow_piece(struct flow *, int step, int) { pass(work * (two ? 1.5 : 1) * (fine == 8 ? 1 : 2.2) / 10 * (step == 2 ? .8 : .1) + more[1 + step] / 10); }
+void flow_piece(struct flow *, int step, int) { torn += step == 2 && drawn_page == on_monitor(), pass(work * (two && speech_thinks() ? 1.5 : 1) * (fine == 8 ? 1 : 2.2) / 10 * (step == 2 ? .8 : .1) + more[1 + step] / 10); }
 
 // ---- the rest of our kernel
 
@@ -351,7 +355,13 @@ static void refusals(void)                                     // a firmware tha
     check(n > 550 && !unseen, "a firmware that says nothing any more: %u pictures in 10 s, and %ld of them where nobody sees them", n, unseen);
     bad = 0, wait(1e6), watch(10);
     check(held[1] > 550, "and when it is there again: %ld pictures in 10 s, one for each turn", held[1]);
-    leads = false;
+    for (int i = 0; i < 2; i++) {
+        call = i ? -20 : 50, wait(2e6);
+        no_each = 50, torn = 0, watch(20), no_each = 0;
+        check(!torn && pictures() > 1150, "a firmware that answers %s and says no to one page of 50: %ld other pictures in 20 s, and %ld parts of them were drawn into the page on the monitor",
+              i ? "when the page has changed" : "at once", pictures(), torn);
+    }
+    call = 50, leads = false;
 }
 
 static void sentences(void)                                    // the later ones get as much help between two pictures as the first
@@ -363,6 +373,38 @@ static void sentences(void)                                    // the later ones
     for (int &d : done) wait(5e6), by_leader = 0, left = 400, wait(4e6), d = by_leader, left = 0, wait(120e6);
     check(done[0] > 200 && done[1] > done[0] * 9 / 10, "core 1 does %d pieces of a phrase between its pictures, and %d of one two minutes later", done[0], done[1]);
     leads = false;
+}
+
+static double help(void)                                       // somebody says a sentence. The part of 4 s in which core 1 writes it down as well
+{
+    by_leader = 0, left = 1 << 30, wait(4e6), left = 0, wait(4e6);
+    return by_leader * 2000. / 4e6;
+}
+
+// How long two cores take is known from the sentence before, and that may be wrong for this one
+static void what_two_cores_take(void)
+{
+    static const double all[] = { 9.5, 19, 20 };
+    for (double ms : all) {
+        plug(60, true);
+        work = ms * 1000;
+        lead_again(), wait(3e6), help();
+        const double usual = help();
+        for (int i = 0; i < 12; i++) left = 1 << 30, wait(15e3), left = 0, wait(700e3 + i * 1700);  // each ends in the middle of a picture
+        const double after = help();
+        check(after > usual * .9, "%.1f ms for a picture: core 1 helps for %.0f %% of the time of a sentence, and for %.0f %% after 12 guesses that were thrown away at once", ms, usual * 100, after * 100);
+        leads = false;
+    }
+    static const double looks[][2] = { { 8, 10.5 }, { 16, 21 } };
+    for (const auto &ms : looks) {
+        plug(60, true);
+        work = ms[0] * 1000;
+        lead_again(), wait(3e6), help(), help();
+        work = ms[1] * 1000;
+        const double first = help(), second = help();
+        check(first > second * .8, "%.0f ms for a picture, then %.1f with another look: core 1 helps for %.0f %% of the time of the first sentence, and for %.0f %% of the next one", ms[0], ms[1], first * 100, second * 100);
+        leads = false;
+    }
 }
 
 // Somebody says a sentence each 20 s, and writing it down takes 2 s. So many pictures a second while nobody speaks, and while text is written
@@ -499,7 +541,7 @@ int main(void)
     plug(60, false);
     cores_start();
     for (int lines = 0; lines < 2; lines++) monitors(lines), slow_flips(lines);          // screen.cpp looks for the counter only once: when it has found one it stays
-    mixed_answers(), refusals(), sentences(), talks(), sentences_and_firmware(), counters(), benches(), parts();
+    mixed_answers(), refusals(), sentences(), what_two_cores_take(), talks(), sentences_and_firmware(), counters(), benches(), parts();
     meanwhile = new_system;                                    // the last test: core 1 does not come back
     shell.type(bench, "ears", "x.wav");
     return 1;

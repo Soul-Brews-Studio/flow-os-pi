@@ -299,6 +299,7 @@ static float toward(float from, float to, float up, float down)                 
     int slow = 1;                                              // then a picture stays for so many turns, the same for a whole phrase
     int page = 0, pictures = 0, timed = 0;
     int seen = 0;                                              // the page on the monitor, as far as anybody knows
+    bool refused = false;                                      // the firmware has not shown the newest one
     uint64_t last = clock_us(), second = last;
     uint64_t shown_at = turn_number(last), planned = shown_at; // turns: when the newest page was asked for, and when it should have been
     double seconds = 0;
@@ -375,7 +376,8 @@ static float toward(float from, float to, float up, float down)                 
         __atomic_store_n(&needed, false, __ATOMIC_RELEASE);    // pause() calls core 3, if there is a phrase
         const float took = (float)(end - start) / 1000;
         float &lately = usual[writes];
-        lately += (lately && took > 2 * lately ? lately : took - lately) / (lately ? 8 : 1);
+        // If the text has become ready during this picture, core 3 has helped with the rest of it: that is not the time of two cores
+        if (!writes || speech_thinks()) lately += (lately && took > 2 * lately ? lately : took - lately) / (lately ? 8 : 1);
         if (!writes) most = took > most ? took : most - (most - took) / 256;
         const bool late = end > flip_time(at) + grace + (uint64_t)(turn * 1000 / 64);
         if (late) at = turn_number(end) + 1;                   // not now: the monitor is in the middle of a picture
@@ -405,12 +407,15 @@ static float toward(float from, float to, float up, float down)                 
         const bool odd = shown_at != planned;
         times_held((unsigned)(shown_at - before), odd);        // for the page before this one
         if (flipped) seen = page, page = (page + 1) % screen.pages;
-        else page = seen;                                      // the one that gets drawn next has to be one that somebody sees
+        else if (refused) page = seen;                         // twice: the one that gets drawn next has to be one that somebody sees, torn or not
+        refused = !flipped;                                    // once: the same page again. The monitor does not show it, and it may still show the other two
 
         if (!writes) sum += took, timed++;
         pictures++;
         if (late && !writes) pace_late(&pace, lately, turn);
-        else if (const int more = late ? pace_writing(&pace, lately, 0, waits ? turn / 4 : 0, turn) : 0; more > slow) slow = more;
+        // Pictures that take longer than those of the last phrase, because of another look, may be in time and leave nothing for the text. If they are
+        // not late it has to be clearer than at the start of a phrase, or those that are near the limit would change in the middle of it
+        else if (const int more = writes ? pace_writing(&pace, late ? lately : lately * 0.92f, 0, waits ? turn / 4 : 0, turn) : 0; more > slow) slow = more;
         const bool full = end - second >= 1000000;
         if (full) pace_second(&pace, timed ? sum / (float)timed : 0, turn);
         alone me(status_lock);
