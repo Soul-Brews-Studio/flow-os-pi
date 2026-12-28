@@ -90,7 +90,8 @@ done it, the letters in which they differ are golden. The Pi begins to write in 
 the result is still the same, and a run during which the processor changed its speed does not count. In an emulator that is always so.
 `bench flow 20 2:5000` makes step 2 of its pictures 5000 us longer, to see whether the numbers say so.
 Whether a version has more to do than the one before shows on a busy computer, too: with `./run up --board 3a+ -icount shift=0,sleep=off` QEMU counts, and its
-clock goes by the work: 1 ns for each instruction, all cores together. "a picture 41.5" in `times` then means 41.5 million. It is slow, and knows nothing about the memory of a real Pi.
+clock goes by the work: 1 ns for each instruction, all cores together. "a picture 41.5" in `times` then means 41.5 million. It is slow, and knows nothing about the memory of a real Pi. If `up` says that the Pi does not answer,
+it runs all the same: wait a little, then `./run sh times`.
 `bar on` puts a white bar on the picture that moves by the same step in each turn of the monitor: film it in slow motion, and pictures that come late show.
 On a computer in the same network `tools/measure.py ADDRESS [MINUTES]` asks the Pi for so many minutes (10) and says what to try next, and `tools/board-numbers.py FOLDER ssh ADDRESS`
 asks for everything at once: the log, the loops, the counters, and `bench flow` seven times.
