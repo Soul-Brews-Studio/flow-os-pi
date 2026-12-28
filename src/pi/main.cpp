@@ -104,7 +104,11 @@ static void ask_speed(void)
         0x30046, 4, 4, 0xffff,                                 // 5: what has held it back since the last question
     };
     CBcmPropertyTags firmware;
-    if (!firmware.GetTags(m, sizeof m)) return;
+    firmware_lock.Acquire();
+    degrees = (int)CCPUThrottle::Get()->GetTemperature();
+    const bool good = firmware.GetTags(m, sizeof m);
+    firmware_lock.Release();
+    if (!good) return;
     if (m[2] & 0x80000000) mhz = (int)((m[4] + 500000) / 1000000);
     uint32_t why = m[7] & 0x80000000 ? (m[8] | m[8] >> 16) & 15 : 0;                    // 1: the voltage. 2, 4 or 8 without it: heat
     why = why & 1 ? 1 : why ? 2 : 0;
@@ -117,24 +121,15 @@ static void ask_speed(void)
 
 struct processor processor(bool ask)
 {
-    if (ask) degrees = (int)CCPUThrottle::Get()->GetTemperature(), ask_speed();
+    if (ask) ask_speed();
     return { mhz, degrees, weak, hot };
 }
 
 class Watch : public CTask
 {
 public:
-    Watch(CCPUThrottle *t) : throttle(t) { SetName("watch"); }
-    void Run(void) override
-    {
-        for (;; let_others(4000)) {
-            degrees = (int)throttle->GetTemperature();
-            ask_speed();
-        }
-    }
-
-private:
-    CCPUThrottle *throttle;
+    Watch(void) { SetName("watch"); }
+    void Run(void) override { for (;; let_others(4000)) ask_speed(); }
 };
 
 int main(void)
@@ -180,7 +175,7 @@ int main(void)
     net_start();
     wifi_start();
     speech_start();
-    new Watch(&speed);
+    new Watch;
     new Rest;
     for (;;) scheduler.Sleep(1000);
 }

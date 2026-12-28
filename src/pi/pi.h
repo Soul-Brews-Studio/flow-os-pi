@@ -88,6 +88,8 @@ bool screen_flip(int page);                                    // shows this one
 uint64_t turn_time(uint64_t n);                                // when the n-th turn of the monitor begins (clock_us). A page changes only then
 uint64_t turn_number(uint64_t us);                             // which one that is
 void turn_look(void);                                          // where is the monitor now? Only for core 1, some times for each picture
+extern CSpinLock firmware_lock;                                // one question to the firmware at a time: core 1 turns the pages while core 0 asks how
+                                                               // warm it is. Some answers take until the next turn of the monitor
 
 // ---- cores.cpp: the picture
 

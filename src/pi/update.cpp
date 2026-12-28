@@ -216,7 +216,9 @@ static void other_core(void) { leave(PIECE, NULL, 0, 0); }     // 1 to 3: they w
     let_others(200);                                           // the log gets out
     uint32_t question[] = { PROPTAG_GET_DMA_CHANNELS, 4, 0, 0 };
     CBcmPropertyTags firmware;
+    firmware_lock.Acquire();
     const uint32_t channels = firmware.GetTags(question, sizeof question) ? question[3] : 0;
+    firmware_lock.Release();
     card_rest();
     hat_stop();
 
