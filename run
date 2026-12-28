@@ -94,7 +94,7 @@ def qmp(command, check=True, **arguments):
         for c in ({"execute": "qmp_capabilities"}, {"execute": command, "arguments": arguments}):
             f.write(json.dumps(c) + "\n")
             f.flush()
-            while "event" in (answer := json.loads(f.readline())):
+            while not {"return", "error"} & set(answer := json.loads(f.readline())):
                 pass
             if "error" in answer:
                 if not check:
