@@ -15,7 +15,8 @@ and a Raspberry Pi 3 Model A+.
    from here on. Something else stands there: see the table below. A golden line names the line of `flow.txt` with a mistake.
 5. Open `http://ADDRESS/log` in a browser (with `http://`, not `https://`) and load it again until it says `speech: ears.bin, 34.1 MB, is ready`, and if
    `words.bin` is on the card, too, `speech: words.bin, ... MB, helps it`. What somebody says before that waits until then, so its number of seconds is no
-   good. Neither line comes without `ears.bin` on the card: `tools/ears/get.sh ready`, then `./build card`.
+   good. Neither line comes without `ears.bin` on the card: `tools/ears/get.sh ready`, then copy
+   `.work/ears.bin` onto the card, beside `flow.txt`.
 6. **Say a Thai sentence**, half a metre away, then be quiet. The text comes onto the picture, and next to it stands how many seconds it took: note that number.
    The text comes, but the orb hardly moves: the voice is soft. `gain 18` in step 7 helps, or `gain = 18` in `flow.txt`.
 7. On the computer whose key is in `flow.txt`: `ssh ADDRESS`, and `yes` the first time. Type `mem`, `mic`, `times`, then `exit`.
@@ -80,7 +81,7 @@ the log. If another line comes after it, the log goes on, and the last line says
 1. **Log: `screen: 1280x720, 3 pages, monitor with 60 Hz`.** "1 pages" means that it will flicker. Black bars at the sides are normal. Blue and gold
    exchanged: the order of the colours is wrong.
    Before it `screen: 16683 us for a turn of the monitor. Line counter 1 says when one begins, 750 lines each`: the Pi sees where the monitor is. If it says `The clock says when
-   one begins`, all goes well, too, but once in some minutes a picture may stay one turn too long.
+   one begins`, all goes well, too, but about once a minute a picture may stay one turn too long: the Pi counts a little too slowly, on purpose.
    `screen: the firmware does not show another page`: the picture goes on, but it may look torn.
 2. **`ps` and `mem` in the shell**, at once and again after 10 minutes. Coarse and below 1500 MHz (3 A+: 1200): too warm, or a weak power supply; the
    log says which. Coarse from the start: normal on a 3 A+; on a Pi 4 the memory is slower than we thought.
