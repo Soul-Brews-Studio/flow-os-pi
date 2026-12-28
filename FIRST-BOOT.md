@@ -7,13 +7,15 @@ and a Raspberry Pi 3 Model A+.
 ## Ten minutes: the short way, for a 3 A+ with the HAT
 
 1. Put the card into a computer and open `flow.txt` on it with a plain text editor. Fill in three lines, without quotation marks: `wifi_name = ...`,
-   `wifi_password = ...`, `wifi_country = TH`. Capital letters count, and it has to be a network with 2.4 GHz. Save, eject the card.
+   `wifi_password = ...`, `wifi_country = ...` (the two letters of your country, like TH), and for the steps from 7 on a fourth one, `ssh_key = ...`
+   ([SSH.md](SSH.md) says how). Capital letters count, and it has to be a network with 2.4 GHz. Save, eject the card.
 2. With the power off: the HAT on all 40 pins, the monitor, the card. The USB socket stays empty. Then the power, 5 V and 2.5 A.
 3. **Look for:** a rainbow for a moment (only if `config.txt` allows it, see "Before"), then the orb.
 4. **Read the second line on the screen.** After some seconds: `WI-FI: your-network 192.168.1.50   MIC: ReSpeaker 2-Mics Pi HAT V2.0`. That number is ADDRESS
    from here on. Something else stands there: see the table below. A golden line names the line of `flow.txt` with a mistake.
-5. Open `http://ADDRESS/log` in a browser (with `http://`, not `https://`) and load it again until it says `speech: words.bin, 28.3 MB, helps it`. What
-   somebody says before that waits until then, so its number of seconds is no good.
+5. Open `http://ADDRESS/log` in a browser (with `http://`, not `https://`) and load it again until it says `speech: ears.bin, 34.1 MB, is ready`, and if
+   `words.bin` is on the card, too, `speech: words.bin, ... MB, helps it`. What somebody says before that waits until then, so its number of seconds is no
+   good. Neither line comes without `ears.bin` on the card: `tools/ears/get.sh ready`, then `./build card`.
 6. **Say a Thai sentence**, half a metre away, then be quiet. The text comes onto the picture, and next to it stands how many seconds it took: note that number.
    The text comes, but the orb hardly moves: the voice is soft. `gain 18` in step 7 helps, or `gain = 18` in `flow.txt`.
 7. On the computer whose key is in `flow.txt`: `ssh ADDRESS`, and `yes` the first time. Type `mem`, `mic`, `times`, then `exit`.
@@ -39,8 +41,8 @@ and a Raspberry Pi 3 Model A+.
 - There was a rainbow, and nothing after it: the firmware runs and our program does not. Then only a serial cable tells more. Does a card with an
   older version still start, if you have kept one?
 
-**If ssh says no:** `Permission denied` means that this computer's key is not in `flow.txt`. `REMOTE HOST IDENTIFICATION HAS CHANGED` comes after each new card, because
-the Pi makes itself a new key: `ssh-keygen -R ADDRESS`, then again.
+**If ssh says no:** `Connection refused` means that `flow.txt` has no `ssh_key` at all, and `Permission denied` that this computer's key is not in it.
+`REMOTE HOST IDENTIFICATION HAS CHANGED` comes after each new card, because the Pi makes itself a new key: `ssh-keygen -R ADDRESS`, then again.
 
 ## Before
 

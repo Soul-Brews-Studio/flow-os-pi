@@ -16,8 +16,8 @@ The shell and the log, from any computer in your network that has `ssh`. It is o
 | `ssh ADDRESS log` | the answer of one command and nothing else, for a file or another program: `ssh ADDRESS state \| jq .speech` |
 | `printf 'mic\nmem\n' \| ssh ADDRESS` | several commands |
 
-The exit status is 0, or 127 if there is no such command. As long as somebody is logged in, the second line on the screen says who, unless the text is
-switched off (key H). Eight connections fit at the same time.
+The exit status is 0, or 127 if there is no such command, or 1 if `try`, `keep` or `back` (see below) did not work. As long as somebody is logged in, the
+second line on the screen says who, unless the text is switched off (key H). Eight connections fit at the same time.
 
 ## A new system, without taking the card out
 
@@ -31,12 +31,13 @@ tools/update.sh ADDRESS
 The Pi first starts the new system from its memory (`try`), and nothing gets written to the card: if the new one does not answer, the power switch brings the
 old one back. Nobody has to go there for that, either. The watchdog of the chip starts the Pi again, with the old one, 15 seconds after the new one hangs, and
 the new one gives up by itself if it shows no pictures for a minute, or if nobody comes in with that key within five minutes. When the new one has shown
-pictures for a minute, it writes itself onto the card (`keep`). The one before it stays there as `kernel8.old`, and `ssh ADDRESS back` takes it again. The
-power may go off at any moment of that: one whole system is always on the card.
+pictures for a minute, it writes itself onto the card (`keep`). The one before it stays there as `kernel8.old`, on a Pi 4 as `kernel8-rpi4.old`:
+`ssh ADDRESS back` and then `ssh ADDRESS reboot` take it again. The power may go off at any moment of that: one whole system is always on the card.
 
 Without a network: copy only `kernel8.img` (3 A+) or `kernel8-rpi4.img` (Pi 4) from `.work/out` onto the card. `flow.txt` and the model stay as they are.
 
-So far only the emulator has shown this. For the first time on a real board take `TRY=1 tools/update.sh ADDRESS`: it only tries.
+So far only the emulator has shown this, for a 3 A+ with the model of its Wi-Fi chip that is not part of this repository. For the first time on a real
+board take `TRY=1 tools/update.sh ADDRESS`: it only tries.
 
 ## What it does not do
 

@@ -4,7 +4,7 @@
 
 ![The orb on the screen of the emulated Pi while somebody speaks, and under it a Thai sentence that the Pi has written down](docs/orb.jpg)
 
-There is no Linux on it, and no other operating system. One program of 1.4 MB drives the monitor, USB, the microphone, Ethernet, Wi-Fi and the SD card
+There is no Linux on it, and no other operating system. One program of 1.5 MB drives the monitor, USB, the microphone, Ethernet, Wi-Fi and the SD card
 itself, and writes down in Thai what you say. One card starts two boards: a **Raspberry Pi 4 Model B** and a **Raspberry Pi 3 Model A+** (2018, 512 MB).
 
 > **One real 3 A+ with the microphone HAT has started it and shown the orb** (28 December 2026). How fast it is there nobody has measured yet, and the Pi 4
@@ -130,7 +130,7 @@ Keep the Pi in a network that you trust, and open no way to it from the internet
 
 ```sh
 just test       # src/core and the driver of the HAT on this computer, under sanitizers, then the fuzzers for a while
-just prove      # the finished system on both emulated boards: start, sound, USB, HAT, card, crash. On the Pi 4 speech, network and ssh, too
+just prove      # the finished system on both emulated boards: start, sound, USB, HAT, card, crash, bench. On the Pi 4 speech, network, ssh and update, too
 ```
 
 `test/live.py` opens the page of the emulated Pi in a real browser, and `test/speech.py` has the long tests of speech to text.
@@ -142,7 +142,7 @@ just prove      # the finished system on both emulated boards: start, sound, USB
   the projects it builds on: Linux, Plan 9, wpa_supplicant and FatFs. Without it there would be no Flow OS. Thank you!
 - We use Circle 51.1.1 with changes of our own, which are in [patches/](patches). If something does not work here, please tell us first, not the author of
   Circle: it may be our mistake.
-- **[QEMU](https://www.qemu.org)**: the emulated Raspberry Pi on which everything here has been tried.
+- **[QEMU](https://www.qemu.org)**: the emulated Raspberry Pi on which everything here has been tried, but for `layer`, `gpu` and `pmu`.
 - **[OpenThai2.1 ASR Edge](tools/ears) by iApp Technology**: the small speech model that `tools/ears/get.sh ready` fetches.
 
 ## Licence
