@@ -3,6 +3,7 @@
 // is played by a reader of FAT32 that knows nothing of FatFs. Of Circle there is nothing but what stands here
 //     update [SAMPLES [SEED]]     so many times the power goes off three times, one after the other, at moments by chance
 #define _circle_bcmpropertytags_h
+#define _circle_bcmwatchdog_h
 #define _circle_interrupt_h
 #define _circle_machineinfo_h
 #define _circle_memio_h
@@ -38,7 +39,11 @@ static jmp_buf power;                                          // where it goes 
 enum { ENDED, LEFT, RESTARTED };                               // how a command ends: normally; it went over to the new one; the Pi started again
 
 class CSpinLock { public: void Acquire(void) { } void Release(void) { } };
-class CTask { public: CTask(unsigned = 0) { } virtual ~CTask(void) { } virtual void Run(void) = 0; void SetName(const char *) { } };
+class CTask { public: CTask(unsigned = 0) { } virtual ~CTask(void) { } virtual void Run(void) = 0; void SetName(const char *); };
+static CTask *trial;                                           // the only task that update.cpp makes
+void CTask::SetName(const char *name) { if (!strcmp(name, "trial")) trial = this; }
+static uint64_t bites;                                         // when the watchdog starts the Pi again; 0: it does not run
+class CBcmWatchdog { public: void Start(unsigned s = 15) { bites = us + s * 1000000ull; } void Stop(void) { bites = 0; } };
 class CInterruptSystem { public: static CInterruptSystem *Get(void) { static CInterruptSystem it; return &it; } void Destructor(void) { } };
 class CTimer { public: static CTimer *Get(void) { static CTimer it; return &it; } };
 static size_t memory_left = 100 << 20;
@@ -88,6 +93,9 @@ static uint32_t frames_since;
 static bool still, says;
 static void (*meanwhile)(void);                                // what other tasks do while this one waits
 static int slow_core;                                          // it does not hear so many times
+static bool errand;                                            // the picture stands still for a "bench"
+bool cores_asked(void) { return errand; }
+[[noreturn]] void restart(void) { longjmp(power, RESTARTED); }
 static int goodbyes;
 
 uint32_t now(void) { return (uint32_t)(us / 1000); }
@@ -219,7 +227,15 @@ extern "C" DRESULT disk_write(BYTE, const BYTE *from, LBA_t s, UINT n)
 extern "C" int ff_mutex_create(int) { return 1; }
 extern "C" void ff_mutex_delete(int) { }
 extern "C" int ff_mutex_take(int) { if (mutex) puts("FAILED the lock of the card is taken twice: on the Pi that is the end"), exit(1); return mutex = true; }
-extern "C" void ff_mutex_give(int) { mutex = false; }
+static void (*between)(void);                                  // Circle's mutex lets another task go on when somebody gives it back
+static int turns, turn_every = 1;
+extern "C" void ff_mutex_give(int)
+{
+    static bool here;
+    mutex = false;
+    if (!between || here || ++turns % turn_every) return;
+    here = true, between(), here = false;
+}
 extern "C" void *ff_memalloc(UINT n) { return malloc(n); }
 extern "C" void ff_memfree(void *p) { free(p); }
 extern "C" DWORD get_fattime(void) { return 0x5d9c4800; }
@@ -308,7 +324,7 @@ static std::string make_system(const char *version, size_t n, char board = '0' +
     std::string s(n, 0);
     for (char &c : s) c = (char)chance(256);
     memcpy(&s[0], "\x1f\x20\x03\xd5\x00\x01\x02\x03", 8);
-    const std::string sign = std::string("FLOW-KERNEL FOR BOARD ") + board + " VERSION " + version + "\n";
+    const std::string sign = std::string("FLOW-KERNEL FOR BOARD ") + board + " VERSION " + version + FEEDS;
     s.replace(n - 3000 - chance(2000), sign.size() + 1, sign.c_str(), sign.size() + 1);
     return s;
 }
@@ -323,7 +339,8 @@ static bool start(const std::string *s)                        // the Pi starts.
 {
     memset(&files, 0, sizeof files);
     f_unmount("SD:");                                          // FatFs forgets the card of the Pi before
-    mark = { }, tried = kept = busy = works = mutex = still = false, bad_write = bad_read = 0, stays_bad = false, meanwhile = NULL, slow_core = 0;
+    delete trial, trial = NULL;
+    mark = { }, tried = kept = came = busy = works = mutex = still = false, bad_write = bad_read = 0, stays_bad = false, meanwhile = NULL, slow_core = 0;
     frames = 1, frames_since = now();
     if (!s) {
         const struct found f = look_for(img.c_str());
@@ -455,19 +472,21 @@ static bool from_here(int which, const char *story, bool every_moment = true)
     const size_t begins = journal.size();
     if (!start(NULL)) return bad("%s: the Pi does not start", story);
     const int was = system_in(img.c_str()), older = system_in(old_.c_str()), newer = system_in(new_.c_str());
+    const auto another = [](const std::string &name) { return look_for(name.c_str()).first != look_for(img.c_str()).first; };          // two names, one file
+    const int way_back = older >= 0 && another(old_) ? older : newer >= 0 && another(new_) ? newer : -1;
+    const int stays = which == was ? way_back : was;           // the same one again: that must not cost the one before it
     int will = which;
     if (which >= 0) {
         if (!try_it(systems[which])) return bad("%s: \"try\" does not work: %s", story, answer.c_str());
         if (!keep()) return bad("%s: \"keep\" does not work: %s", story, answer.c_str());
     } else {
-        const auto another = [](const std::string &name) { return look_for(name.c_str()).first != look_for(img.c_str()).first; };      // two names, one file
-        will = older >= 0 && another(old_) ? older : newer >= 0 && another(new_) ? newer : -1;
+        will = way_back;
         if (back() != (will >= 0)) return bad("%s: \"back\" from %d (old: %d, new: %d): %s", story, was, older, newer, answer.c_str());
     }
     if (will >= 0) {
         unsigned lost;
         const int now_ = system_in(img.c_str()), before = system_in(old_.c_str());
-        if (now_ != will || before != was || look_for(new_.c_str()).there) return bad("%s: at the end the card has %d and %d instead of %d and %d", story, now_, before, will, was);
+        if (now_ != will || before != stays || look_for(new_.c_str()).there) return bad("%s: at the end the card has %d and %d instead of %d and %d", story, now_, before, will, stays);
         if (const char *what = in_order(&lost)) return bad("%s: at the end %s (%s)", story, what, damaged.c_str());
         // A power cut leaves some of these behind. Without one there are none
         if (!begins && (lost || memcmp(fat(0), fat(0, 1), FAT * SECTOR))) return bad("%s: at the end %u clusters belong to nobody, or the two tables are not the same", story, lost);
@@ -541,6 +560,7 @@ static bool each_wrong(int which, const char *what, int *left, int *count, int w
         if (all) return well || bad("%s %d: nothing went wrong, and still: %s", what, k, said.c_str());
         // Again, at once. Then after a new start
         if (!well && !stays && !(which < 0 ? back() : keep()) && !(which < 0 && is == will)) return bad("%s %d: \"%s\", and the next time \"%s\"", what, k, said.c_str(), answer.c_str());
+        if (!well && !stays && which >= 0 && system_in(old_.c_str()) != FIRST) return bad("%s %d: \"%s\", and after the next \"keep\" the one before is gone", what, k, said.c_str());
         if (!start(NULL) || !try_it(systems[THIRD]) || !keep() || system_in(img.c_str()) != THIRD) return bad("%s %d: the next one does not get onto the card: %s", what, k, answer.c_str());
     }
 }
@@ -579,6 +599,7 @@ static bool lies(void)                                         // the card says 
         if (!was_data) continue;
         seen++;
         if (well || system_in(img.c_str()) != FIRST) return bad("a wrong bit in the new system, and nobody saw it");
+        if (look_for(new_.c_str()).there) return bad("a wrong bit in the new system, and it is still on the card: \"back\" would take it for a whole one");
         if (!keep() || system_in(img.c_str()) != SECOND) return bad("after a wrong bit the next \"keep\" does not work: %s", answer.c_str());
     }
     return seen || bad("no bit was turned around");
@@ -636,19 +657,20 @@ static void records(void)
     if (f_write(&recording, some.data(), (UINT)some.size(), &n) || n != some.size()) puts("FAILED the recording breaks off"), exit(1);
     if (!(++notes % 3) && !write_file("note.txt", some.substr(0, 1 + chance(600)))) puts("FAILED no note"), exit(1);
 }
-static bool others_write(void)
+static bool others_write(int every)                            // 0: while the new system gets written. Else after so many steps of FatFs, also of those that turn the names over
 {
     if (!new_card(5, true) || !start(NULL) || !try_it(systems[SECOND])) return bad("no start");
     memset(&recording, 0, sizeof recording), notes = 0;
-    meanwhile = records;
+    if (every) records(), between = records, turn_every = every;
+    else meanwhile = records;
     const bool well = keep();
-    meanwhile = NULL;
+    meanwhile = between = NULL;
     const unsigned size = (unsigned)f_size(&recording);
     if (!well) return bad("while somebody records: %s", answer.c_str());
     if (f_close(&recording)) return bad("the recording does not end");
     unsigned lost;
     if (const char *wrong = in_order(&lost)) return bad("while somebody records: %s", wrong);
-    if (lost || notes < 5 || !holds("hello.wav", std::string(size, 'r')) || system_in(img.c_str()) != SECOND || system_in(old_.c_str()) != FIRST) return bad("while somebody records: a file is damaged");
+    if (lost || (!every && notes < 5) || notes < 1 || memcmp(fat(0), fat(0, 1), FAT * SECTOR) || !holds("hello.wav", std::string(size, 'r')) || system_in(img.c_str()) != SECOND || system_in(old_.c_str()) != FIRST) return bad("while somebody records: a file is damaged");
     for (size_t n = journal.size(); n-- > 0; moments++) {
         back_to(n);
         if (system_in(img.c_str()) < 0 || !others_are_well()) return bad("while somebody records, %zu sectors: no whole system", n);
@@ -745,6 +767,51 @@ static void who_gets_in(void)
     check(ok, "a core that comes late is waited for; if it never comes, the old one starts from the card");
 }
 
+// ---- the watchdog, while a new system is on trial
+
+static uint64_t until;                                         // the Pi goes on for so long, and then the test looks at it
+static void (*then)(void);
+static void looks(void)
+{
+    if (bites && us > bites) puts("FAILED the watchdog bites a system that is well"), exit(1);
+    if (us > until) then();
+}
+static int runs_for(unsigned seconds, void (*what)(void) = [] { longjmp(power, LEFT); })                   // the trial. LEFT: it goes on; ENDED: it is over
+{
+    until = us + seconds * 1000000ull, then = what, meanwhile = looks;
+    const int how = setjmp(power);
+    if (!how) trial->Run();
+    return meanwhile = NULL, how;
+}
+
+static void on_trial(void)
+{
+    const std::string &good = systems[SECOND];
+    std::string older = good;
+    older.replace(older.find("FEEDS"), 5, "KNOWS");
+    bool ok = new_card(3, false) && start(NULL) && !trial && (bites = 0, try_it(older)) && strstr(answer.c_str(), "only the power switch helps");
+    // try_it() has started it, too: here only the way over counts
+    Visitor v;
+    v.brings = older, bites = us + 1;
+    ok &= start(NULL) && run(update_try, &v, sum_of(older).c_str()) == LEFT && !bites;
+    Visitor w;
+    w.brings = good;
+    ok &= start(NULL) && run(update_try, &w, sum_of(good).c_str()) == LEFT && bites > us + 14000000 && strstr(answer.c_str(), "comes back by itself");
+    check(ok, "the watchdog runs before the new system begins, but not for an older one that does not feed it");
+    ok = start(NULL) && try_it(good) && trial && bites > us && runs_for(290) == LEFT && start(NULL) && try_it(good) && runs_for(400) == RESTARTED && now() - frames_since < 310000;
+    check(ok, "nobody comes in with the key: after five minutes the old one starts");
+    ok = start(NULL) && try_it(good) && (update_came(), runs_for(3600) == LEFT);
+    still = true;
+    const uint32_t since = now();
+    ok &= runs_for(3600) == RESTARTED && now() - since < 70000;
+    check(ok, "somebody came, so it goes on; when it shows no pictures any more, the old one starts");
+    ok = start(NULL) && try_it(good) && (update_came(), still = errand = true, runs_for(600) == LEFT);
+    still = errand = false;
+    check(ok, "a \"bench\" for ten minutes, without pictures, is no reason");
+    ok = start(NULL) && try_it(good) && (update_came(), runs_for(100) == LEFT) && keep() && runs_for(100) == ENDED && !bites;
+    check(ok, "after \"keep\" the watchdog sleeps");
+}
+
 static bool says_no(void (*what)(Shell *, char **), const char *why)
 {
     Visitor v;
@@ -795,6 +862,9 @@ static void when_it_may(void)
     ok = back() && system_in(img.c_str()) == FIRST && system_in(old_.c_str()) == SECOND && start(NULL) && back() && system_in(img.c_str()) == SECOND && system_in(old_.c_str()) == FIRST;
     check(ok, "\"back\", and \"back\" again: the two change places");
 
+    ok = start(NULL) && try_it(systems[THIRD]) && keep() && back() && system_in(img.c_str()) == SECOND && says_no(update_back, "still has the old one") && keep()
+        && system_in(img.c_str()) == THIRD && system_in(old_.c_str()) == SECOND;
+    check(ok, "\"keep\", \"back\" and \"keep\" once more: the card has what it says");
     ok = true;
     const std::string strange = make_system("other", 90000, OTHER_BOARD), noise(70000, 'x');
     for (const std::string &s : { strange, noise, systems[FOURTH].substr(0, 1000) }) {
@@ -816,6 +886,7 @@ int main(int argc, char **argv)
     systems[FIRST] = make_system("1.1", 70000), systems[SECOND] = make_system("2.22", 66 << 10), systems[THIRD] = make_system("3.333", 81234), systems[FOURTH] = make_system("4.4444", 65537);
 
     who_gets_in();
+    on_trial();
     when_it_may();
 
     static const struct { bool (*is)(int); int with; const char *what; } parts[] = {   // each with a card of its own, all at the same time
@@ -829,7 +900,10 @@ int main(int argc, char **argv)
         { goes_wrong_somewhere, -1, "each read and each write of \"back\"" },
         { [](int) { return lies(); }, 0, "the card has something else than what was written: \"keep\" sees it" },
         { [](int) { return full(); }, 0, "a full card" },
-        { [](int) { return others_write(); }, 0, "somebody records meanwhile, and the power goes off after each sector" },
+        { others_write, 0, "somebody records meanwhile, and the power goes off after each sector" },
+        { others_write, 1, "the same, and the recording gets its turn after each step" },
+        { others_write, 2, "after each second one" },
+        { others_write, 3, "after each third one" },
     };
     for (const auto &part : parts) {
         if (fork()) continue;

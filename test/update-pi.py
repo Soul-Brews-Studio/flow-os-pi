@@ -1,18 +1,20 @@
 #!/usr/bin/env python3
 """update-pi.py 3a+|4 PART...: a new system over ssh, in an emulated Pi with the card from "./build card". Parts: tries refuse keep script speed, and cuts:
-the power goes off after each single write to the card"""
-import hashlib, importlib.machinery, importlib.util, os, pathlib, subprocess, sys, time
-board, *parts = sys.argv[1:]
-lab = pathlib.Path(__file__).resolve().parent.parent; W = lab / ".work/proof/update"; W.mkdir(parents=True, exist_ok=True); NAME = os.environ.setdefault("FLOW_OS_NAME", "flow-os-test-update")
+the power goes off after each single write to the card, which takes long. Without a part: refuse tries keep script"""
+import hashlib, importlib.machinery, importlib.util, os, pathlib, re, subprocess, sys, time
+board, *parts = sys.argv[1:]; parts = [p for p in parts if p != "quick"] and parts or [*parts, "refuse", "tries", "keep", "script"]
+lab = pathlib.Path(__file__).resolve().parent.parent; NAME = os.environ.setdefault("FLOW_OS_NAME", "flow-os-test-update")
 os.environ.setdefault("FLOW_OS_VIEW", "6416"); sys.dont_write_bytecode = True
 loader = importlib.machinery.SourceFileLoader("run", str(lab / "run")); pi = importlib.util.module_from_spec(importlib.util.spec_from_loader("run", loader)); loader.exec_module(pi)
-image = (lab / ".work/out" / ("kernel8.img" if board == "3a+" else "kernel8-rpi4.img")).read_bytes()
+W = pi.WORK / ("proof" if board == "4" else "proof-3a+") / "update"; W.mkdir(parents=True, exist_ok=True); bad = 0
+image = (pi.WORK / "out" / ("kernel8.img" if board == "3a+" else "kernel8-rpi4.img")).read_bytes()
 VERSION = (lab / "VERSION").read_text().strip(); address = "10.0.3.15" if board == "3a+" else "10.0.2.15"
 base = {"3a+": "kernel8", "4": "kernel8-rpi4"}[board]
 
 def other(n):
     """the same system with another VERSION of the same length"""
     digits = len(VERSION) - VERSION.rindex(".") - 1; v = VERSION[:-digits] + str(n).zfill(digits); return v, image.replace(VERSION.encode(), v.encode())
+def tell(good, what): global bad; bad += not good; print("ok  " if good else "BAD ", " ".join(what.split()), flush=True); return good          # one line for each fact: ./prove reads them
 def say(*a): print(f"[{time.strftime('%H:%M:%S')}]", *a, flush=True)
 def ssh(*command, key="update-key", data=b"", seconds=120):
     c = pi.ssh_command(address, *command, key=key, options=("-o", "LogLevel=ERROR", "-o", "ConnectTimeout=5"))
@@ -32,16 +34,19 @@ def wait_version(v, seconds=120, up=1e9):
         time.sleep(1)
     raise SystemExit(f"version {v} did not come; serial:\n" + pi.serial()[-3000:])
 def net(seconds=90): pi.wait_for(lambda: pi.state()["wifi" if board == "3a+" else "ethernet"]["address"], seconds, "address")
+def awake():                                            # the part before may have ended with the power off
+    if not pi.powered(): pi.power_on(); wait_version(VERSION)
 def works(tag, start=0):
     """orb, microphone, speech, network"""
     pi.wait_for(lambda: "is ready" in pi.serial()[start:], 400, "speech model"); net()
     s = pi.state(); a = s["screen"]["frames"]; m = s["mic"]["frames"]; time.sleep(2); s = pi.state()
     say(f"{tag}: version {s['version']} up {s['up']} s, orb {s['screen']['fps']} fps, {s['screen']['frames']-a} new pictures, mic {s['mic']['name']!r} {s['mic']['frames']-m} new frames, update {s['update']}")
-    assert s["screen"]["frames"] > a and s["mic"]["frames"] > m
-    pi.say(str(lab / "test/moon.wav")); end = time.time() + 300; text = ""
-    while time.time() < end and not text: q = pi.ask("said", 60); text = q if any("\u0e00" <= c <= "\u0e7f" for c in q) else ""; time.sleep(.5)
-    say(f"{tag}: said: {text.strip() or 'NOTHING'}"); assert text
-    say(f"{tag}: over ssh:", ssh("net")[1].replace("\n", " | "))
+    moves = s["screen"]["frames"] > a and s["mic"]["frames"] > m
+    before = s["speech"]["phrases"]; pi.say(str(lab / "test/moon.wav")); end = time.time() + 300; text = ""
+    while time.time() < end and not text:                # only what was said now: an older sentence says nothing about this moment
+        q = "".join(x for x in re.split(r"(?m)^(?=\d+: )", pi.ask("said", 60)) if (n := re.match(r"\d+", x)) and int(n[0]) > before)
+        text = q if any("\u0e00" <= c <= "\u0e7f" for c in q) else ""; time.sleep(.5)
+    r = ssh("net"); tell(moves and text and not r[0], f"{tag}: version {s['version']}, the orb moves, the microphone hears, ssh answers ({r[1].splitlines()[0] if r[1] else r}), and it writes down: {text.strip() or 'NOTHING'}")
 def begin(**k):
     pi.rm(); pi.new("--board", board, *k.get("hat", ("--hat", "2") if board == "3a+" else ()))
     pi.inside("ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "updater", "-f", "/pi/update-key")
@@ -93,48 +98,57 @@ class Fat:                                              # reads a card as the fi
 if __name__ == "__main__":
     try:
         begin(); "quick" in parts or works("from the card")
-        if "speed" in parts:
+        if "speed" in parts:                                 # the card may not get slower with each new system
+            start = 0
             for n in range(1, 4):
-                pi.wait_for(lambda: "helps it" in pi.serial(), 400, "speech model"); print([l for l in pi.ask("log").splitlines() if "bin" in l], open("/proc/loadavg").read().split()[0])
-                if n < 3: net(); v, new = other(n); assert not try_it(new)[0]; open(pi.RUN / "serial.log", "r+b").truncate(0) if 0 else None; wait_version(v); start = pi.serial().rindex(v); full = pi.serial; pi.serial = lambda full=full, start=start: full()[start:]
+                pi.wait_for(lambda: "helps it" in pi.serial()[start:], 400, "speech model"); print([l for l in pi.ask("log").splitlines() if "bin" in l], open("/proc/loadavg").read().split()[0])
+                if n < 3: net(); v, new = other(n); start = len(pi.serial()); assert not try_it(new)[0]; wait_version(v)
+            pi.power_off(); awake()
         if "refuse" in parts:
-            v, new = other(1)
-            say("cut file"); try_it(new[:1000000], hashlib.sha256(new).hexdigest())
-            say("wrong checksum"); try_it(new, "0" * 64)
-            say("no checksum"); print(ssh("try", data=new)); print(ssh("try", "xyz", data=new))
-            say("no kernel"); try_it(os.urandom(1000000)); try_it(b"")
-            say("too long"); try_it(new + bytes(9 << 20))
-            o = (lab / ".work/out" / ("kernel8.img" if board == "4" else "kernel8-rpi4.img")).read_bytes(); say("the other board"); try_it(o)
-            say("the ordinary key"); try_it(new, key="ssh-key"); print(ssh("keep", key="ssh-key"), ssh("back", key="ssh-key"))
-            say("a strange key"); pi.inside("ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", "/pi/strange"); try_it(new, key="strange")
-            say("keep, back without a try"); print(ssh("keep")); print(ssh("back")); print("serial:", pi.ask("keep"), pi.ask(f"try {'0'*64}"))
-            say("the connection breaks in the middle")
+            awake(); v, new = other(1); up = pi.state()["up"]
+            def refused(what, r, *words): tell(r[0] == 1 and any(w in r[1] for w in words), f"{what}: exit {r[0]}, {r[1]}")
+            refused("a file that is cut off", try_it(new[:1000000], hashlib.sha256(new).hexdigest()), "refused")
+            refused("a wrong checksum", try_it(new, "0" * 64), "refused")
+            refused("no checksum", ssh("try", data=new), "SHA256"); refused("one that is none", ssh("try", "xyz", data=new), "SHA256")
+            refused("no kernel", try_it(os.urandom(1000000)), "refused"); refused("an empty file", try_it(b""), "refused")
+            refused("a file that is too long", try_it(new + bytes(9 << 20)), "refused", "memory")
+            refused("the kernel for the other board", try_it((pi.WORK / "out" / ("kernel8.img" if board == "4" else "kernel8-rpi4.img")).read_bytes()), "refused")
+            only = "this is only for somebody who comes with ssh and with the key of update_key"
+            for command in (("try", hashlib.sha256(new).hexdigest()), ("keep",), ("back",)):
+                refused(f"\"{command[0]}\" with the ordinary key", ssh(*command, key="ssh-key", data=new if len(command) > 1 else b""), only)
+                a = pi.ask(" ".join(command)); tell(only in a, f"\"{command[0]}\" at the serial port: {a}")
+            pi.inside("ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", "/pi/strange"); r = try_it(new, key="strange"); tell(r[0] == 255 and "denied" in r[1], f"a strange key: exit {r[0]}, {r[1]}")
+            refused("\"keep\" without a try", ssh("keep"), "came from the card"); refused("\"back\" without one before", ssh("back"), "did not work")
             c = pi.ssh_command(address, "try", hashlib.sha256(new).hexdigest(), key="update-key")
             p = subprocess.Popen(["docker", "exec", "-i", "-u", pi.ME, NAME, *c], stdin=subprocess.PIPE); p.stdin.write(new[:500000]); p.stdin.flush(); time.sleep(3); pi.inside("pkill", "-9", "-x", "ssh", check=False); p.wait()
-            time.sleep(2); works("after all that")
+            time.sleep(2); s = pi.state(); tell(s["version"] == VERSION and s["up"] > up and not s["update"]["tried"], f"the connection breaks in the middle of a file: still version {s['version']}, up {s['up']} s, as before all that")
+            works("after all that")
         if "tries" in parts:
+            awake()
             for n in range(1, 4):
                 v, new = other(n); start = len(pi.serial()); r = try_it(new); assert r[0] == 0, r
-                t = time.time(); s = wait_version(v); say(f"version {v} answers {time.time()-t:.1f} s later, up {s['up']} s"); works(f"try {n}", start)
-            log(); pi.picture("seen.png"); __import__("shutil").copy(pi.RUN / "seen.png", W / f"kernel-tried-{board}.png")
-            say("power switch: the old one from the card"); pi.power_off(); pi.power_on(); wait_version(VERSION); say("version", pi.state()["version"])
+                t = time.time(); s = wait_version(v); tell(s["update"] == {"tried": True, "kept": False}, f"try {n}: version {v} answers {time.time()-t:.1f} s later, up {s['up']} s"); works(f"try {n}", start)
+            log(); pi.picture("seen.png"); shutil.copy(pi.RUN / "seen.png", W / "tried.png")
+            pi.power_off(); same = on_card(base + ".img") == image and not on_card(base + ".old"); pi.power_on(); s = wait_version(VERSION); tell(same, f"nothing of it is on the card, and after the power switch it is version {s['version']} again")
         if "keep" in parts:
-            v, new = other(7); start = len(pi.serial()); assert not try_it(new)[0]; wait_version(v); net()
-            say("too early:", ssh("keep"), "back:", ssh("back"))
-            s = pi.state(); time.sleep(max(0, 64 - s["up"])); t = time.time(); say("keep:", ssh("keep"), f"{time.time()-t:.1f} s"); say("again:", ssh("keep")); print(card())
-            log(); pi.power_off(); assert on_card(base + ".img") == new and on_card(base + ".old") == image; say("card: .img is the new one, .old the one before, byte by byte")
-            pi.power_on(); wait_version(v); net(); say("after the power switch: version", pi.state()["version"], pi.state()["update"])
-            say("back:", ssh("back")); pi.power_off(); pi.power_on(); wait_version(VERSION); pi.power_off(); assert on_card(base + ".img") == image and on_card(base + ".old") == new; print(card()); say("card as it should be")
+            awake(); v, new = other(7); start = len(pi.serial()); assert not try_it(new)[0]; wait_version(v); net()
+            a, b = ssh("keep"), ssh("back"); tell(a[0] == 1 and "not yet" in a[1] and b[0] == 1 and "still has the old one" in b[1], f"at once: \"keep\" says {a[1]}, \"back\" says {b[1]}")
+            pi.wait_for(lambda: pi.state()["up"] > 64, 90, "end of the first minute"); t = time.time(); a = ssh("keep"); t = time.time() - t; b = ssh("keep")
+            tell(not a[0] and not b[0] and "already" in b[1], f"after a minute \"keep\" says, in {t:.1f} s: {a[1]}; and again: {b[1]}"); print(card())
+            log(); pi.power_off(); tell(on_card(base + ".img") == new and on_card(base + ".old") == image, f"on the card {base}.img is the new one and {base}.old the one before, byte by byte")
+            pi.power_on(); s = wait_version(v); net(); tell(True, f"after the power switch: version {s['version']}")
+            r = ssh("back"); pi.power_off(); pi.power_on(); s = wait_version(VERSION); pi.power_off(); tell(not r[0] and on_card(base + ".img") == image and on_card(base + ".old") == new, f"\"back\": {r[1]}; then version {s['version']} starts, and the card has both, byte by byte"); print(card())
         if "script" in parts:
-            v, new = other(9); net(); (W / "kernel-new.img").write_bytes(new)
+            awake(); v, new = other(9); net(); (W / "kernel-new.img").write_bytes(new)
             env = {**os.environ, "SSH": f"docker exec -i -u {pi.ME} {NAME} " + " ".join(pi.ssh_command("X", key="update-key", options=("-o", "LogLevel=ERROR"))[:-1])}
-            say("a kernel that is cut off"); (W / "kernel-cut.img").write_bytes(new[:900000])
+            (W / "kernel-cut.img").write_bytes(new[:900000])
             for f, more in (("kernel-cut.img", {"WAIT": "20"}), ("kernel-new.img", {})):
                 r = subprocess.run([str(lab / "tools/update.sh"), address, str(W / f)], env={**env, **more}, capture_output=True, text=True); say(f"update.sh {f}: exit {r.returncode}\n{r.stdout}{r.stderr}")
-                (W / f).unlink(); wait_version(VERSION if "cut" in f and r.returncode else v)
-            assert r.returncode == 0; pi.power_off(); pi.power_on(); say("after the power switch:", wait_version(v)["version"])
+                cut = "cut" in f; (W / f).unlink(); s = wait_version(VERSION if cut else v)
+                tell(bool(r.returncode) == cut, f"tools/update.sh with {'a kernel that is cut off' if cut else 'a new kernel'}: exit {r.returncode}, {(r.stdout + r.stderr).strip().splitlines()[-1]}; now it is version {s['version']}")
+            pi.power_off(); pi.power_on(); tell(True, f"after the power switch: version {wait_version(v)['version']}")
         if "cuts" in parts:
-            pi.power_off(); kernels = {n: other(n) for n in (7, 8)}; whole = {sha(image): "OLD", sha(kernels[7][1]): "V7", sha(kernels[8][1]): "V8", sha(b""): "empty"}; versions = {"OLD": VERSION, "V7": kernels[7][0], "V8": kernels[8][0]}
+            awake(); pi.power_off(); kernels = {n: other(n) for n in (7, 8)}; whole = {sha(image): "OLD", sha(kernels[7][1]): "V7", sha(kernels[8][1]): "V8", sha(b""): "empty"}; versions = {"OLD": VERSION, "V7": kernels[7][0], "V8": kernels[8][0]}
             names = {base + e: e for e in (".img", ".old", ".new")}
             def look(b): f = Fat(b); d = f.folder(); return f, d, {e: (whole.get(sha(f.read(*d[n])), "PART"), d[n][0]) for n, e in names.items() if n in d}
             boots = []
@@ -154,7 +168,7 @@ if __name__ == "__main__":
                         intact = intact or rest; assert intact == rest
                     assert now[".img"][0] in versions, (k, now)
                     if now != last: say(f"{what}, after {k} of {len(w)} writes: " + ", ".join(f"{e} {x} at {c}" for e, (x, c) in now.items())); last = now; boots.append((what, k, now, start_card, w[:k]))
-                say(f"{what}: power off after each of {len(w)} writes: {base}.img is a whole kernel every time, and all other files are as before"); after = (pi.RUN / "card.img").read_bytes(); assert b == after; del after
+                tell(True, f"{what}: power off after each of {len(w)} writes: {base}.img is a whole kernel every time, and all other files are as before"); after = (pi.RUN / "card.img").read_bytes(); assert b == after; del after
             for what, k, now, card_then, done in boots:
                 pi.sh("cp", "--sparse=always", card_then, pi.RUN / "card.img")
                 with open(pi.RUN / "card.img", "r+b") as c:
@@ -166,7 +180,11 @@ if __name__ == "__main__":
                     say("  no connection yet:", r[1].strip().splitlines()[-1][:120]); (pi.RUN / "known_hosts").unlink(missing_ok=True); time.sleep(2)
                 assert r[0] != 255; pi.power_off(); f, d, then = look((pi.RUN / "card.img").read_bytes())
                 say(f"cut in {what} after {k} writes: starts as {now['.img'][0]}, {s['screen']['fps']} fps; back: {r}; then " + ", ".join(f"{e} {x}" for e, (x, c) in then.items()))
-                assert ".new" not in then and then[".img"][0] in versions and (".old" not in then or (then[".old"][0] in versions and not set(f.chain(d[base + ".img"][0])) & set(f.chain(d[base + ".old"][0])))); assert r[0] or then[".old"][0] == now[".img"][0]
+                assert ".new" not in then and then[".img"][0] in versions and (".old" not in then or (then[".old"][0] in versions and not set(f.chain(d[base + ".img"][0])) & set(f.chain(d[base + ".old"][0])))); assert r[0] or then[".old"][0] == now[".img"][0]; tell(True, f"cut in {what} after {k} writes: it starts as {now['.img'][0]}, and after \"back\" the card is in order")
     except BaseException as e:
-        print("FAILED", repr(e)); print(pi.serial()[-3500:]); print((pi.RUN / "qemu.log").read_text()[-1500:] if (pi.RUN / "qemu.log").exists() else ""); raise
-    finally: pi.rm()
+        tell(False, f"it stopped: {e!r}"); print(pi.serial()[-3500:]); print((pi.RUN / "qemu.log").read_text()[-1500:] if (pi.RUN / "qemu.log").exists() else ""); raise
+    finally:
+        for f in ("serial.log", "qemu.log"):
+            if (pi.RUN / f).exists(): shutil.copy(pi.RUN / f, W / f)
+        pi.rm()
+    print(f"{bad} bad"); sys.exit(bool(bad))

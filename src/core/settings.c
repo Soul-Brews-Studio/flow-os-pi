@@ -177,12 +177,14 @@ static const char *ssh_key(struct words w, struct settings *s, bool update)     
     w = trimmed(w.at, w.n);
     if (!base64(until(&w, " \t"), all, sizeof all) || memcmp(all, kind, HEAD)) return "is broken. It has to be the whole line of the file .ssh/id_ed25519.pub";
     int same = 0;                                              // of this kind
+    struct ssh_key *both = NULL;                               // one key for both
     for (int i = 0; i < s->ssh_keys; i++) {
         struct ssh_key *k = &s->ssh_key[i];
-        if (!memcmp(k->key, all + HEAD, sizeof k->key) && k->update != update) return k->update = true, NULL;      // one key for both
+        if (!memcmp(k->key, all + HEAD, sizeof k->key) && k->update != update && !both) both = k;
         same += k->update == update;
     }
-    if (update && same) return "is one too many: there is room for 1";
+    if (update && same) return "is one too many: there is room for 1";             // a known key, too: else four more would fit behind it, and there is no place for the last
+    if (both) return both->update = true, NULL;
     if (same == MOST) return "is one too many: there is room for 4";
     struct ssh_key *k = &s->ssh_key[s->ssh_keys++];
     k->update = update;

@@ -162,7 +162,12 @@ static bool entry_point(const struct entry *e, DWORD first, DWORD size)         
 {
     alignas(64) static BYTE sector[FF_MAX_SS], again[FF_MAX_SS];
     if (!ff_mutex_take(files.ldrv)) return false;
-    bool ok = !disk_read(files.pdrv, sector, e->sector, 1);
+    // FatFs may have changed a sector for another task, a recording for example, and not have written it yet. Below it forgets what it has, so that comes first
+    bool ok = !files.wflag || !disk_write(files.pdrv, files.win, files.winsect, 1);
+    if (ok && files.wflag && files.winsect - files.fatbase < files.fsize && files.n_fats == 2)      // the table of clusters is there twice
+        disk_write(files.pdrv, files.win, files.winsect + files.fsize, 1);
+    if (ok) files.wflag = 0;
+    ok = ok && !disk_read(files.pdrv, sector, e->sector, 1);
     BYTE *b = sector + e->at;
     const WORD high = (WORD)(first >> 16), low = (WORD)first;
     memcpy(b + 20, &high, 2);
@@ -170,7 +175,7 @@ static bool entry_point(const struct entry *e, DWORD first, DWORD size)         
     memcpy(b + 28, &size, 4);
     ok = ok && !disk_write(files.pdrv, sector, e->sector, 1) && !disk_ioctl(files.pdrv, CTRL_SYNC, NULL);
     ok = ok && !disk_read(files.pdrv, again, e->sector, 1) && !memcmp(sector, again, sizeof sector);
-    files.winsect = (LBA_t)-1;                                 // FatFs may still have the sector as it was
+    if (!files.wflag) files.winsect = (LBA_t)-1;               // FatFs may still have the sector as it was
     ff_mutex_give(files.ldrv);
     return ok;
 }
@@ -226,9 +231,32 @@ const char *card_settle(const char *name)
     return NULL;
 }
 
+enum { AT_ONCE = 32 << 10 };                                   // the others get their turn in between
+
+static bool file_is(const char *path, const char *what, size_t n)
+{
+    FIL f;
+    UINT done;
+    if (!card_ok(f_open(&f, path, FA_READ))) return false;
+    bool ok = f_size(&f) == n;
+    char *back = ok ? new char[AT_ONCE] : NULL;
+    for (size_t at = 0; ok && at < n; at += done, let_others())
+        ok = card_ok(f_read(&f, back, AT_ONCE, &done)) && done && !memcmp(back, what + at, done);
+    f_close(&f);
+    delete[] back;
+    return ok;
+}
+
+bool card_has(const char *name, const char *what, size_t n)
+{
+    awake stay;
+    char path[80];
+    in_folder(path, name, ".img");
+    return works && file_is(path, what, n);
+}
+
 const char *card_new(const char *name, const char *from, size_t n)
 {
-    enum { PIECE = 32 << 10 };                                 // the others get their turn in between
     awake stay;
     char path[80];
     FIL f;
@@ -237,18 +265,14 @@ const char *card_new(const char *name, const char *from, size_t n)
     if (!works || !card_ok(f_open(&f, path, FA_WRITE | FA_CREATE_ALWAYS))) return no_answer;
     bool ok = true;
     for (size_t at = 0; ok && at < n; at += done, let_others()) {
-        const UINT some = n - at < PIECE ? (UINT)(n - at) : (UINT)PIECE;
+        const UINT some = n - at < AT_ONCE ? (UINT)(n - at) : (UINT)AT_ONCE;
         ok = card_ok(f_write(&f, from + at, some, &done)) && done == some;
     }
     ok = card_ok(f_close(&f)) && ok;
     if (!ok) return f_unlink(path), no_answer;
-    char *back = new char[PIECE];
-    ok = card_ok(f_open(&f, path, FA_READ)) && f_size(&f) == n;
-    for (size_t at = 0; ok && at < n; at += done, let_others())
-        ok = card_ok(f_read(&f, back, PIECE, &done)) && done && !memcmp(back, from + at, done);
-    f_close(&f);
-    delete[] back;
-    return ok ? NULL : "the card gives back something else than what was written to it";
+    if (file_is(path, from, n)) return NULL;
+    f_unlink(path);                                            // it is as long as it should be: card_settle() would take it for a whole one
+    return "the card gives back something else than what was written to it";
 }
 
 const char *card_switch(const char *name)

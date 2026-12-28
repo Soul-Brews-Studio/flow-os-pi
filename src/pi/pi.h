@@ -74,6 +74,7 @@ bool card_ok(int result);                                      // of FatFs. fals
 const char *card_new(const char *name, const char *from, size_t n);
 const char *card_switch(const char *name);
 const char *card_settle(const char *name);
+bool card_has(const char *name, const char *what, size_t n);   // NAME.img is this already
 bool card_rename(const char *from, const char *to);
 void card_rest(void);                                          // nobody gets anything from it any more, until the Pi starts again
 
@@ -239,3 +240,4 @@ const char *loops_name(int way);
 
 void update_start(void);                                       // was this one started that way?
 void update_state(bool *tried, bool *kept);
+void update_came(void);                                        // somebody with the key of update_key is here: so this system can be reached

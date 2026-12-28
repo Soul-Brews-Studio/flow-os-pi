@@ -20,6 +20,13 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
     MUST(!country || (country == 2 && s.wifi_country[0] >= 'A' && s.wifi_country[0] <= 'Z' && s.wifi_country[1] >= 'A' && s.wifi_country[1] <= 'Z'));
     MUST(*s.name && strspn(s.name, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-") == strlen(s.name));
     MUST(!*s.error || !strncmp(s.error, "flow.txt", 8));
+    int update = 0;
+    MUST(s.ssh_keys >= 0 && s.ssh_keys <= (int)(sizeof s.ssh_key / sizeof *s.ssh_key));
+    for (int i = 0; i < s.ssh_keys; i++) {
+        MUST(ENDS(s.ssh_key[i].name) && *s.ssh_key[i].name);
+        update += s.ssh_key[i].update;
+    }
+    MUST(update <= 1);
     // Each line alone: whatever makes it a password for settings_read, others do not see it
     for (size_t at = 0, next; at < size; at += next) {
         const char *line = (const char *)data + at;

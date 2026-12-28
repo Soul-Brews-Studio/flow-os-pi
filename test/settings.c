@@ -179,6 +179,12 @@ static void who_may_update(void)                               // update_key, th
     int may = 0;
     for (int i = 0; i < s.ssh_keys; i++) may += s.ssh_key[i].update;
     check(s.ssh_keys == 5 && may == 1 && s.ssh_key[4].update && strstr(s.error, "line 6: ssh_key is one too many: there is room for 4"), "four for the shell and one more to update, and a fifth is refused");
+    static struct settings all;                                // here the sanitizer sees whoever writes behind its end
+    const char *seven = "update_key = ssh-ed25519 " KEY " me\n" ALSO("B") "update_key = ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA you@b-laptop\n"
+                        ALSO("C") ALSO("D") ALSO("E") "ssh_key = ssh-ed25519 " OTHER " a-name-that-is-long-enough\n";
+    settings_read(&all, seven, strlen(seven));
+    check(all.ssh_keys == 5 && all.ssh_key[0].update && !all.ssh_key[1].update && strstr(all.error, "line 3: update_key is one too many: there is room for 1"),
+          "a second update_key that is there as an ssh_key already is refused as well, and no key gets written behind the last place");
     s = of("update_key = -----BEGIN OPENSSH PRIVATE KEY-----\n");
     check(!s.ssh_keys && strstr(s.error, "update_key is the secret half"), "the secret half of a key is no update_key");
 }

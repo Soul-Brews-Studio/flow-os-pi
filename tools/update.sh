@@ -29,7 +29,7 @@ echo "$address has version $before, and gets $version"
 pi try "$(sum "$kernel")" < "$kernel" || { echo "nothing has changed"; exit 1; }
 end=$((SECONDS + wait))
 until state=$(pi state 2> /dev/null < /dev/null) && [ "$(value tried)" = true ] && [ "$(value version)" = "$version" ] && [ "$(value up | cut -d . -f 1)" -le $((SECONDS - end + wait)) ]; do
-  [ $SECONDS -lt $end ] || { echo "version $version does not answer after $wait seconds. The power switch brings $before back"; exit 1; }
+  [ $SECONDS -lt $end ] || { echo "version $version does not answer after $wait seconds. $before comes back by itself within five minutes, or with the power switch"; exit 1; }
   sleep 1
 done
 echo "version $version answers after $((SECONDS - end + wait)) seconds"

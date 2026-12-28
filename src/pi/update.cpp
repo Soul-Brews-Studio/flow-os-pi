@@ -1,6 +1,6 @@
 // A new system from another computer, over ssh and only with the key of update_key in flow.txt. In two steps, so that nobody has to take the card out:
 //
-//   try    starts it from the memory. Nothing gets written to the card: if it is no good, the power switch brings the old one back
+//   try    starts it from the memory. Nothing gets written to the card: if it is no good, the old one comes back by itself, or with the power switch
 //   keep   the one that runs has shown pictures for a minute: now it writes itself onto the card. "back" takes the one before it again
 //
 // Where things lie. Circle leaves the first 512 KB alone, but for a few words that the firmware has put there and a table at 0x70000 (Pi 4). The 16 MB
@@ -9,10 +9,12 @@
 #include "../core/ssh.h"
 #include <circle/bcm2835.h>
 #include <circle/bcmpropertytags.h>
+#include <circle/bcmwatchdog.h>
 #include <circle/interrupt.h>
 #include <circle/machineinfo.h>
 #include <circle/memio.h>
 #include <circle/memory.h>
+#include <circle/sched/task.h>
 #include <circle/synchronize.h>
 #include <circle/sysconfig.h>
 #if RASPPI >= 4
@@ -24,19 +26,23 @@
 #include <string.h>
 
 enum : uintptr_t { TABLE = 0xd8, PIECE = 0x60000, MARK = 0x61000, SYSTEM_AT = MEM_KERNEL_START, COPY = 0x780000, TREE = 0xf80000 };
-enum { MOST = 8 << 20, LEAST = 64 << 10, SILENT = 30000, MINUTE = 60000 };                 // bytes; ms
+enum { MOST = 8 << 20, LEAST = 64 << 10, SILENT = 30000, MINUTE = 60000, ALONE = 5 * MINUTE };                 // bytes; ms
 static_assert(COPY + MOST <= TREE && TREE + (1 << 20) <= MEM_KERNEL_END);
 
 #define NAME (RASPPI >= 4 ? "kernel8-rpi4" : "kernel8")
 #define DIGIT(n) #n
 #define BOARD(n) DIGIT(n)
 enum { SIGN = sizeof "FLOW-KERNEL FOR BOARD " - 1 };
-// By this we know a kernel of ours, for which board it is, and which version. It stands only here, and tools/update.sh looks for it as well
+// By this we know a kernel of ours, for which board it is, and which version. It stands only here, and tools/update.sh looks for it as well.
+// The second line: it feeds the watchdog. An older one does not know of it, and would be gone after 15 s
+#define FEEDS "\nFEEDS THE WATCHDOG\n"
 extern const char update_sign[];
-__attribute__((used)) const char update_sign[] = "FLOW-KERNEL FOR BOARD " BOARD(RASPPI) " VERSION " VERSION "\n";
+__attribute__((used)) const char update_sign[] = "FLOW-KERNEL FOR BOARD " BOARD(RASPPI) " VERSION " VERSION FEEDS;
 
 static struct mark { char what[8]; uint32_t size, zero; uint8_t sum[32]; } mark;  // from the old system for the new one
 static bool tried, kept, busy;
+static bool feeds;                                             // the kernel that check() has seen last
+static bool came;                                              // somebody with the key of update_key, since the start
 
 extern "C" {
 extern char leave_piece[], leave_jump[], leave_parked[], leave_piece_end[], _end[];
@@ -50,6 +56,34 @@ struct only_one { only_one(void) { busy = true; } ~only_one(void) { busy = false
 
 static const char *copy(void) { return (const char *)COPY; }
 
+// It has to prove itself. The watchdog of the chip starts the Pi again, and with it the system on the card, if nobody feeds it for 15 s. It runs from before
+// the way over until "keep". So it also gets a system that hangs in its first line, and nobody has to come to the Pi for that
+static CBcmWatchdog watchdog;
+
+class Trial : public CTask
+{
+public:
+    Trial(void) { SetName("trial"); }
+    void Run(void) override
+    {
+        unsigned frames = 0;
+        const char *wrong = NULL;
+        const uint32_t since = now();
+        for (uint32_t last = since; !wrong; let_others(1000)) {
+            if (kept) return watchdog.Stop();
+            const unsigned n = picture().frames;
+            if (n != frames || cores_asked()) frames = n, last = now();            // "bench" draws no pictures for a while
+            if (now() - last > MINUTE) wrong = "it shows no pictures";
+            else if (!came && now() - since > ALONE) wrong = "for 5 minutes nobody has come in with the key of update_key, so perhaps nobody can";
+            else watchdog.Start();
+        }
+        say("update: %s. The Pi starts again, with the system from the card", wrong);
+        restart();
+    }
+};
+
+void update_came(void) { came = true; }
+
 void update_start(void)
 {
     auto left = (struct mark *)MARK;
@@ -59,7 +93,10 @@ void update_start(void)
     // The copy has to be the one that runs. What comes behind this piece has changed already: its variables
     const size_t fixed = (uintptr_t)&__init_start - SYSTEM_AT;
     tried = !memcmp(mark.what, "FLOWTRY", 8) && mark.size > fixed && mark.size <= MOST && (uintptr_t)_end <= COPY && !memcmp((const void *)SYSTEM_AT, copy(), fixed);
-    if (tried) say("update: this system was started from the memory. The card has another one, until somebody says \"keep\"");
+    if (!tried) return;
+    watchdog.Start();
+    new Trial;
+    say("update: this system was started from the memory. The card has another one, until somebody says \"keep\"");
 }
 
 void update_state(bool *t, bool *k) { *t = tried, *k = kept; }
@@ -70,7 +107,7 @@ static const char *check(const char *image, size_t n, char (&version)[32])      
 {
     const char *wrong = "this is no kernel of this system";
     if (n < LEAST || n > MOST || memcmp(image, (const void *)SYSTEM_AT, 8)) return wrong;           // both boards begin with the same two instructions
-    for (size_t i = 0; i + 80 < n; i++) {
+    for (size_t i = 0; i + 90 < n; i++) {
         if (image[i] != 'F' || memcmp(image + i, update_sign, SIGN)) continue;
         if (image[i + SIGN] != update_sign[SIGN]) {
             wrong = "this kernel is for the other board";
@@ -80,6 +117,7 @@ static const char *check(const char *image, size_t n, char (&version)[32])      
         size_t k = 0;
         for (; k < sizeof version - 1 && from[k] > ' ' && from[k] < 127; k++) version[k] = from[k];
         version[k] = 0;
+        feeds = !memcmp(from + k, FEEDS, sizeof FEEDS - 1);
         return NULL;
     }
     return wrong;
@@ -206,6 +244,8 @@ static void other_core(void) { leave(PIECE, NULL, 0, 0); }     // 1 to 3: they w
         cores_leave(other_core);
         next += 10000;
     }
+    if (feeds) watchdog.Start();
+    else watchdog.Stop();                                      // this system may have been on trial itself
     asm volatile("msr DAIFSet, #0xf");
     silence(channels);
     leave(PIECE + (uintptr_t)(leave_jump - leave_piece), (const void *)COPY, (n + 63) & ~(size_t)63, tree());
@@ -252,6 +292,8 @@ void update_try(Shell *s, char **w)
     }
     say("update: %u bytes, version %s. It starts from the memory now", (unsigned)n, version);
     s->print("%u bytes, version %s. It starts now, and this connection ends. The card stays as it is: the power switch brings the old one back\n", (unsigned)n, version);
+    s->print(feeds ? "It also comes back by itself if the new one hangs, or if nobody comes in with this key within 5 minutes\n"
+                   : "This version is an older one, without the watchdog: if it hangs, only the power switch helps\n");
     go(s, image, n, sum);
 }
 
@@ -269,8 +311,10 @@ void update_keep(Shell *s, char **)
     ssh_sha256(sum, copy(), mark.size);
     const char *wrong = memcmp(sum, mark.sum, sizeof sum) ? "the copy in the memory has changed" : NULL;
     if (!wrong) wrong = card_settle(NAME);
-    if (!wrong) wrong = card_new(NAME, copy(), mark.size);
-    if (!wrong) wrong = card_switch(NAME);
+    // The one before this one may be lost only once: the last "keep" may have come as far as this, and then said that something went wrong
+    const bool there = !wrong && card_has(NAME, copy(), mark.size);
+    if (!wrong && !there) wrong = card_new(NAME, copy(), mark.size);
+    if (!wrong && !there) wrong = card_switch(NAME);
     if (wrong) return say("update: not on the card, %s", wrong), s->print("this did not work: %s\n", wrong), s->fail();
     kept = true;
     say("update: this system is on the card now, as " "%s.img. The one before it is %s.old", NAME, NAME);
@@ -294,6 +338,7 @@ void update_back(Shell *s, char **)
     if (!wrong && !card_rename(name[0], name[1])) wrong = "the card does not answer";
     if (!wrong) wrong = card_switch(NAME);
     if (wrong) return s->print("this did not work: %s\n", wrong), s->fail();
+    kept = false;                                              // whoever changes his mind once more can say "keep" again
     say("update: from the next start on it is version %s again", version);
     s->print("from the next start on it is version %s again: \"reboot\"\n", version);
 }

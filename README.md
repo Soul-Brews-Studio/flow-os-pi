@@ -88,6 +88,7 @@ done it, the letters in which they differ are golden. The Pi begins to write in 
 **How fast is it?** `times` shows how long a picture, each of its steps and the last phrase took; `times new` counts from now on. To compare two versions,
 `bench flow` draws the same 300 pictures with 1, 2 and 3 cores, and `bench ears FILE.wav` writes a file from the card down ten times. Checksums say whether
 the result is still the same, and a run during which the processor changed its speed does not count. In an emulator that is always so.
+`bench flow 20 2:5000` makes step 2 of its pictures 5000 us longer, to see whether the numbers say so.
 `bar on` puts a white bar on the picture that moves by the same step in each turn of the monitor: film it in slow motion, and pictures that come late show.
 On a computer in the same network `tools/measure.py ADDRESS` asks the Pi for ten minutes and says what to try next.
 

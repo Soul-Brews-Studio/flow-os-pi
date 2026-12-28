@@ -183,11 +183,20 @@ static uint32_t mixed(uint32_t sum, uint32_t with) { return (sum ^ with) * 16777
 
 static struct run {
     int cores, cell, pictures;                                 // what core 1 shall do
+    int late;                                                  // and this part of a picture takes longer: 1 to 3 the steps, 0 what is before them
+    uint32_t late_us;                                          // so much. 0: none does
     uint32_t *to;                                              // NULL: into the memory of the screen
     size_t pitch;
     uint64_t look[2], step[FLOW_STEPS], frame;                 // what it says: us for the porthole and the voice box; for the steps, and before them
     uint32_t most, sum;                                        // the longest picture; the checksum
 } job;
+
+// A mistake on purpose, only in the pictures of "bench": it has to show up in the numbers of this part, and in no others
+static void dawdle(int part)
+{
+    if (!job.late_us || part != job.late) return;
+    for (const uint64_t end = clock_us() + job.late_us; clock_us() < end; ) asm volatile("yield");
+}
 
 static void draw(struct flow *flow, uint32_t *page)            // on core 1. Without text: that would never be the same
 {
@@ -209,8 +218,9 @@ static void draw(struct flow *flow, uint32_t *page)            // on core 1. Wit
         if (i == half) flow_frame(flow, &l, to, job.pitch);    // the first one with another look fills some tables. It does not count, like picture -1
         uint64_t at[FLOW_STEPS + 2] = { clock_us() };
         flow_frame(flow, &l, to, job.pitch);
+        dawdle(0);
         at[1] = clock_us();
-        for (int step = 0; step < FLOW_STEPS; step++) cores_step(step, job.cores), at[step + 2] = clock_us();
+        for (int step = 0; step < FLOW_STEPS; step++) cores_step(step, job.cores), dawdle(step + 1), at[step + 2] = clock_us();
         if (i < 0) {
             pmu_new();
             continue;
@@ -236,8 +246,13 @@ static void draw(struct flow *flow, uint32_t *page)            // on core 1. Wit
 static void bench_flow(Shell *s, char **w)
 {
     static char *memory;                                       // once, and for good: Circle never uses such a large block again
-    int pictures = 300;
+    int pictures = 300, late = 0, late_us = 0;
     if (*w[2] && !number_read(w[2], 2, 3000, &pictures)) return s->print("bench flow [PICTURES], from 2 to 3000. Without a number: 300\n");
+    if (*w[3]) {
+        late = w[3][0] - '0';
+        if (late < 0 || late > FLOW_STEPS || w[3][1] != ':' || !number_read(w[3] + 2, 1, 1000000, &late_us))
+            return s->print("bench flow PICTURES STEP:US makes one step longer, by so many us, to test this test: bench flow 20 2:5000. Step 0 is what comes before the others\n");
+    }
     if (!screen.w) return s->print("there is no picture\n");
     const size_t pitch = (size_t)screen.w * 4, size = pitch * (size_t)screen.h;
     if (!memory && CMemorySystem::Get()->GetHeapFreeSpace(HEAP_LOW) > size + (16 << 20)) memory = new char[size + 64];
@@ -248,6 +263,7 @@ static void bench_flow(Shell *s, char **w)
     const bool busy = speech_thinks();
     if (busy) s->print("a phrase is still being written down: try it again later\n");
     if (!busy) begin(s, "bench flow");
+    if (!busy && late_us) s->print("ON PURPOSE step %d takes %d us longer: this tests the test\n", late, late_us);
     if (!busy) s->print("%d x %d, %d pictures each. ms for one picture:\ncores  soft part  into     all   longest  porthole  voice box  = before +  step 1 + step 2 + step 3  checksum\n",
                         screen.w, screen.h, pictures);
     bool same = true, done = !busy;
@@ -258,6 +274,7 @@ static void bench_flow(Shell *s, char **w)
             for (int cores = 1; done && cores < CORES; cores++) {
                 job = { };
                 job.cores = cores, job.cell = cell, job.pictures = pictures;
+                job.late = late, job.late_us = (uint32_t)late_us;
                 job.to = normal ? (uint32_t *)(memory + (64 - (uintptr_t)memory % 64)) : NULL;
                 job.pitch = normal ? pitch : screen.pitch;
                 while (!cores_ask(draw)) let_others(5);
@@ -366,6 +383,6 @@ void bench(Shell *s, char **w)
     busy = true;
     if (!strcmp(w[1], "flow")) bench_flow(s, w);
     else if (!strcmp(w[1], "ears")) bench_ears(s, w);
-    else s->print("bench flow [PICTURES], or: bench ears FILE.wav\n");
+    else s->print("bench flow [PICTURES [STEP:US]], or: bench ears FILE.wav\n");
     busy = false;
 }

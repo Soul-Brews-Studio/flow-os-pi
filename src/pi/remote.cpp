@@ -206,6 +206,7 @@ void Remote::tell(void)
     const bool in = c.key >= 0;                                // or it was, a moment ago: all of it can come in one piece, up to the goodbye
     if (told_who || (!in && !ended())) return;
     told_who = true;
+    if (in && updates()) update_came();
     dotted(address, ip);
     if (in) {
         if (worth_a_line(c.key, address, " (%u times now)", times, sizeof times)) say("ssh: %s came in from %s%s", name(), ip, times);

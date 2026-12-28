@@ -43,6 +43,11 @@ run_update() {                                                  # update-3, upda
   clang++ -std=c++17 -fno-exceptions -fno-rtti $flags -Wall -Wextra -fno-pie -no-pie -Wl,-Ttext-segment=0x10000000 -DAARCH=64 -DRASPPI="${1#update-}" -DKERNEL_MAX_SIZE=0x1000000 -DVERSION='"9.9"' \
     -I"$CIRCLE/include" -I"$CIRCLE/addon" -o "$1" /lab/test/update.cpp "$1.o"/*.o clang.a && "./$1" $((seconds ? 300 : 50))
 }
+run_listen() {                                                  # listen, listen-threads: phrases, and the guesses in the pauses, with a thread for each core
+  local how=address,undefined
+  [ "$1" = listen ] || how=thread
+  /lab/test/listen/listen.sh "$CIRCLE" "$out/$1-code" "$how" 20
+}
 run_gomic() { python3 -B /lab/test/gomic.py; }                  # the emulated USB microphone, without a Pi
 run_server() { python3 -B /lab/test/speech-api.py; }            # tools/speech
 run_clients() {                                                 # ssh, with OpenSSH's client
@@ -82,6 +87,7 @@ all run_hat hat
 all run_mics microphones
 all run_times times
 all run_update update-3 update-4
+all run_listen listen listen-threads
 all run_gomic gomic
 all run_server speech-api
 all run_clients ssh-clients
