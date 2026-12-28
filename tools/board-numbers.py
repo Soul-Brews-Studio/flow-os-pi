@@ -96,7 +96,7 @@ def main():
     print(f"\n## {first['board']}, {first['version']}\n")
     print(f"- quiet: {(screen['frames'] - a['screen']['frames']) / max(.001, b['up'] - a['up']):.1f} pictures a second, {screen['ms']} ms for one, "
           f"{screen['width']}x{screen['height']}, soft parts for {screen['cell']} x {screen['cell']} pixels")
-    print(f"- {b['temperature']} degrees, and {f"{last['temperature']} after the work" if last else 'THE PI DID NOT ANSWER ANY MORE after the work'}")
+    print(f"- {b['temperature']} degrees, and", f"{last['temperature']} after the work" if last else "THE PI DID NOT ANSWER ANY MORE after the work")
     show("trouble in the log", log, r"(?i)power|too hot|panic|assert|error|fail")
     show("the loops, as tried at the start", (folder / "loops.txt").read_text(encoding="utf-8"))
     show("where the time goes while nobody speaks", quiet)
