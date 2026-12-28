@@ -7,11 +7,12 @@ The shell and the log, from any computer in your network that has `ssh`. It is o
 2. Write the line in that `.pub` file into `flow.txt` on the card, up to four of them: `ssh_key = ssh-ed25519 AAAA... you@laptop`. Start the Pi again.
 3. `ssh ADDRESS`. Any user name is right. The first time, `ssh` shows a fingerprint and asks whether this is the right computer: the same one stands
    in the log on the Pi's own screen (F1) and at its serial port. `http://ADDRESS/log` has it too, but if somebody in your network pretends to be this Pi,
-   that page may be theirs as well.
+   that page may be theirs as well. A new card has a new key: `ssh` then says `REMOTE HOST IDENTIFICATION HAS CHANGED`, and `ssh-keygen -R ADDRESS`
+   lets you in again.
 
 | | |
 |---|---|
-| `ssh ADDRESS` | the shell, with the log as it is written. `exit` or Ctrl-D ends it |
+| `ssh ADDRESS` | the shell, with the log as it is written. `exit` or Ctrl-D ends it, Ctrl-C stops `record`, `hear` and `bench` |
 | `ssh ADDRESS log` | the answer of one command and nothing else, for a file or another program: `ssh ADDRESS state \| jq .speech` |
 | `printf 'mic\nmem\n' \| ssh ADDRESS` | several commands |
 

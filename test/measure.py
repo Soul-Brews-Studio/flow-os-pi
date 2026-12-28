@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """measure.py: does tools/measure.py give the right advice? Its table, with numbers as a Pi could have them"""
-import importlib.util, pathlib, sys
+import http.server, importlib.util, json, pathlib, subprocess, sys, threading
 
 there = pathlib.Path(__file__).resolve().parent.parent / "tools/measure.py"
 spec = importlib.util.spec_from_file_location("tool", there)
@@ -32,4 +32,29 @@ says("75 Hz, 25 a second", [LESS], 75, 25, held={3: 100.0})
 says("nobody was quiet", ["No picture was counted"], 60, None)
 says("a weak power supply", ["Too little voltage", FAST], 60, 60, held={1: 100.0}, weak=3)
 says("slower after ten minutes, and hot", ["and it is too hot", LESS], 60, 30, held={2: 100.0}, first=60, hot=2)
+
+
+class Cut(http.server.BaseHTTPRequestHandler):
+    """A played Pi. Its second answer and its log end too early, as when somebody goes out of the reach of the Wi-Fi"""
+    asked = 0
+
+    def do_GET(self):
+        Cut.asked += 1
+        spent = 100 + 2 * Cut.asked
+        text = json.dumps({"version": "v1", "board": "Raspberry Pi 3 Model A+", "up": spent, "temperature": 48, "sound": {"speaking": False}, "speech": {"by": []},
+                           "screen": {"width": 1280, "height": 720, "fps": 60, "ms": 11, "cell": 8}}).encode()
+        self.send_response(200)
+        self.send_header("Content-Length", len(text))
+        self.end_headers()
+        self.wfile.write(text[:50] if Cut.asked == 2 or self.path == "/log" else text)
+
+    def log_message(self, *_): pass
+
+
+played = http.server.HTTPServer(("127.0.0.1", 0), Cut)
+threading.Thread(target=played.serve_forever, daemon=True).start()
+r = subprocess.run([sys.executable, "-B", there, f"127.0.0.1:{played.server_port}", "0.1"], capture_output=True, text=True)
+good = r.returncode == 0 and "1 lost" in r.stdout and "| after the start | 60.0 |" in r.stdout
+failed |= not good
+print("ok" if good else "FAILED", "an answer that is cut off is lost, and the table comes all the same" + ("" if good else f": {r.stdout[-300:]}{r.stderr[-300:]}"))
 sys.exit(failed)

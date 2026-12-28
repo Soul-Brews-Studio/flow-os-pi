@@ -27,6 +27,7 @@ pi() {          # what of src/pi has the picture in it, with a monitor that is p
     objects+=("pi-$(basename "$f" .cpp).o")
     "${gcc%gcc}g++" -std=c++17 -fno-exceptions -fno-rtti -fno-threadsafe-statics -fno-use-cxa-atexit "${flags[@]}" -I"$CIRCLE/include" -include "$here/played.h" -c -o "${objects[-1]}" "$f" || { failed=1; return; }
   done
+  "${gcc%gcc}objcopy" --globalize-symbol=_ZL4rest --globalize-symbol=_ZL5piece pi-cores.o        # pi.cpp plays core 2, and looks at them
   try pi "${objects[@]}" "$here"/../../src/core/{console,letters,letters-px,pace,said,settings,text,thai,thai-font,thai-words}.c
 }
 pi

@@ -84,7 +84,7 @@ struct screen { int w, h, pages; size_t pitch; unsigned turn; };               /
 extern struct screen screen;
 bool screen_open(int w, int h);
 uint32_t *screen_page(int page);                               // slow memory, only for writing
-void screen_flip(int page);                                    // shows this one
+bool screen_flip(int page);                                    // shows this one. false: the firmware does not do it
 uint64_t turn_time(uint64_t n);                                // when the n-th turn of the monitor begins (clock_us). A page changes only then
 uint64_t turn_number(uint64_t us);                             // which one that is
 void turn_look(void);                                          // where is the monitor now? Only for core 1, some times for each picture
@@ -121,6 +121,7 @@ struct times {
     struct spent hear[CORES];                                  // pieces of speech to text, for each core
     struct spent flip;                                         // how long the firmware takes to show a page
     unsigned held[TIMES_HELD];                                 // so many pictures stayed on the monitor for 0, 1, 2, 3, 4, or 5 and more of its turns
+    unsigned odd;                                              // and so many came at another turn than planned
     unsigned phrases;                                          // that the model on the card has written down. Of the last one, in ms:
     uint32_t waited_ms, worked_ms;                             // from its last word until the writing began, and the writing
     unsigned phrase_pieces[CORES];                             // and the pieces of it that each core has done
@@ -134,8 +135,9 @@ uint32_t times_since(void);                                    // for so many ms
 void times_pause(bool on);                                     // what is done now does not count
 void times_draw(int step, uint32_t us);                        // each core counts its own work
 void times_hear(uint32_t us);
-void times_flip(uint32_t us);                                  // the next two: only core 1
-void times_held(unsigned turns);
+void times_begin_picture(bool writes);                         // while text is written: from here to the next one all counts so. This and the next two: only core 1
+void times_flip(uint32_t us);
+void times_held(unsigned turns, bool odd);
 void times_begin(void);                                        // the writing of a phrase, or of a guess, begins. Only core 0
 void times_phrase(uint32_t waited_ms, uint32_t worked_ms);     // only core 0
 void times_guess(bool right);                                  // only core 0

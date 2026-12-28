@@ -9,8 +9,11 @@ static struct mine all[CORES];
 static volatile unsigned round;
 static volatile uint32_t began;                                // this round, in ms
 static volatile bool pause;                                    // "bench" draws pictures that nobody sees
+static volatile int drawn_kind;                                // of the picture that gets drawn now. A phrase may begin or end in the middle of it
 
-static struct times *mine(void)
+static int kind_now(void) { return speech_thinks() ? TIMES_WRITING : TIMES_QUIET; }
+
+static struct times *mine(int kind)
 {
     static struct times nobody;
     struct mine *m = &all[CMultiCoreSupport::ThisCore()];
@@ -19,7 +22,7 @@ static struct times *mine(void)
         for (struct times &t : m->by) t = { };
         __atomic_store_n(&m->round, round, __ATOMIC_RELEASE);
     }
-    return &m->by[speech_thinks() ? TIMES_WRITING : TIMES_QUIET];
+    return &m->by[kind];
 }
 
 static void add(struct spent *s, uint32_t us)
@@ -51,6 +54,7 @@ struct times times(int kind)
             }
             add(&t.flip, from.flip);
             for (int i = 0; i < TIMES_HELD; i++) t.held[i] += from.held[i];
+            t.odd += from.odd;
             t.phrases += from.phrases, t.waited_ms += from.waited_ms, t.worked_ms += from.worked_ms;
             t.guesses_right += from.guesses_right, t.guesses_wrong += from.guesses_wrong;
             add(&t.picture, from.picture);
@@ -64,13 +68,19 @@ void times_new(void) { began = now(), round = round + 1; }
 uint32_t times_since(void) { return ago(began); }
 void times_pause(bool on) { pause = on; }
 
-void times_draw(int step, uint32_t us) { add(&mine()->draw[CMultiCoreSupport::ThisCore()][step], us); }
-void times_hear(uint32_t us) { add(&mine()->hear[CMultiCoreSupport::ThisCore()], us); }
-void times_flip(uint32_t us) { add(&mine()->flip, us); }
-void times_held(unsigned turns) { mine()->held[turns < TIMES_HELD ? turns : TIMES_HELD - 1]++; }
-void times_step(int step, uint32_t us) { add(&mine()->step[step], us); }
-void times_picture(uint32_t us) { add(&mine()->picture, us); }
-void times_guess(bool right) { struct times *t = mine(); right ? t->guesses_right++ : t->guesses_wrong++; }
+void times_begin_picture(bool writes) { drawn_kind = writes ? TIMES_WRITING : TIMES_QUIET; }
+void times_draw(int step, uint32_t us) { add(&mine(drawn_kind)->draw[CMultiCoreSupport::ThisCore()][step], us); }
+void times_hear(uint32_t us) { add(&mine(kind_now())->hear[CMultiCoreSupport::ThisCore()], us); }
+void times_flip(uint32_t us) { add(&mine(drawn_kind)->flip, us); }
+void times_held(unsigned turns, bool odd)
+{
+    struct times *t = mine(drawn_kind);
+    t->held[turns < TIMES_HELD ? turns : TIMES_HELD - 1]++;
+    t->odd += odd;
+}
+void times_step(int step, uint32_t us) { add(&mine(drawn_kind)->step[step], us); }
+void times_picture(uint32_t us) { add(&mine(drawn_kind)->picture, us); }
+void times_guess(bool right) { struct times *t = mine(kind_now()); right ? t->guesses_right++ : t->guesses_wrong++; }
 
 // The pieces of a phrase are those that have come since its writing began. Those before that were for another one, or for a guess that was wrong
 static unsigned before[CORES], of;                             // of: the round that these are from
@@ -85,7 +95,7 @@ void times_phrase(uint32_t waited_ms, uint32_t worked_ms)
 {
     const struct times t = times();
     struct mine *m = &all[CMultiCoreSupport::ThisCore()];
-    mine();                                                    // this core may be the first in a new round
+    mine(TIMES_QUIET);                                         // this core may be the first in a new round
     struct times *to = &m->by[TIMES_QUIET];                    // always here, whether the model has just finished or not yet: there is only one last phrase
     if (of != round) of = round, memset(before, 0, sizeof before);
     for (int core = 0; core < CORES; core++) to->phrase_pieces[core] = t.hear[core].n - before[core];

@@ -261,13 +261,16 @@ static void bench_flow(Shell *s, char **w)
     if (!memory) s->print("there is not enough memory for a picture: only into the memory of the screen\n");
     const bool listens = speech().on;
     speech_turn(false);                                        // core 3 has to be free
-    for (const uint32_t since = now(); speech_thinks() && ago(since) < 60000 && !s->gone(); ) let_others(20);
+    for (const uint32_t since = now(); speech_thinks() && ago(since) < 60000 && !s->stopped(); ) let_others(20);
     const bool busy = speech_thinks();
     if (busy) s->print("a phrase is still being written down: try it again later\n");
     if (!busy) begin(s, "bench flow");
     if (!busy && late_us) s->print("ON PURPOSE step %d takes %d us longer: this tests the test\n", late, late_us);
+    if (!busy) s->print("between two lines the picture on the monitor stands still, for some seconds up to a minute\n");
     if (!busy) s->print("%d x %d, %d pictures each. ms for one picture:\ncores  soft part  into     all   longest  porthole  voice box  = before +  step 1 + step 2 + step 3  checksum\n",
                         screen.w, screen.h, pictures);
+    // Core 1 draws only for us then. Somebody at the Pi's own keyboard has to see first that Enter has done something: two pictures, the first may have begun before
+    for (const uint32_t since = now(), seen = picture().frames; !busy && picture().frames < seen + 2 && ago(since) < 1000 && !s->gone(); ) let_others(10);
     bool same = true, done = !busy;
     times_pause(true);
     for (int cell = 8; done && cell >= 4; cell /= 2) {
@@ -280,7 +283,11 @@ static void bench_flow(Shell *s, char **w)
                 job.to = normal ? (uint32_t *)(memory + (64 - (uintptr_t)memory % 64)) : NULL;
                 job.pitch = normal ? pitch : screen.pitch;
                 while (!cores_ask(draw)) let_others(5);
-                for (; cores_asked(); let_others(5)) job.enough = s->gone();       // this also gives the connection its turn, or ssh gives up after some time
+                for (; cores_asked(); let_others(5)) job.enough = s->stopped();       // this also gives the connection its turn, or ssh gives up after some time
+                if (job.enough) {                              // half a row says nothing
+                    done = false;
+                    break;
+                }
                 look_again();
                 if (!sum) sum = job.sum;
                 same = same && sum == job.sum;
@@ -289,12 +296,13 @@ static void bench_flow(Shell *s, char **w)
                          (double)(job.look[0] + job.look[1]) / n, job.most / 1000., (double)job.look[0] / half, (double)job.look[1] / (n - half), (double)job.frame / n,
                          (double)job.step[0] / n, (double)job.step[1] / n, (double)job.step[2] / n, job.sum);
                 if (counting) pmu_show(s, cell == 4 && normal && cores == CORES - 1);
-                done = !s->gone();
+                done = !s->stopped();
             }
     }
     times_pause(false);
     if (listens) speech_turn(true);
     if (done) end(s, same);
+    else if (!busy) s->print("stopped\n");
 }
 
 // ---- speech to text
@@ -335,7 +343,7 @@ static void bench_ears(Shell *s, char **w)
     bool same = true;
     uint32_t sum = 0, thoughts = 0;
     // What somebody has just said gets written down first: else it would be among the work of run 1
-    const char *trouble = speech_finish([](Shell *shell) { return shell->gone(); }, s) ? NULL : "a phrase is still being written down: try it again later";
+    const char *trouble = speech_finish([](Shell *shell) { return shell->stopped(); }, s) ? NULL : "a phrase is still being written down: try it again later";
     for (int stands = 0; stands < (screen.w ? 2 : 1) && !trouble; stands++) {
         int all = 0, least_ms = 0, most_ms = 0;
         still = stands;
@@ -346,7 +354,7 @@ static void bench_ears(Shell *s, char **w)
             const uint32_t seen = speech().seen;
             heard = { };
             heard.sum = 2166136261u;
-            trouble = speech_hear(path, add_phrase, [](Shell *shell) { return shell->gone(); }, s);
+            trouble = speech_hear(path, add_phrase, [](Shell *shell) { return shell->stopped(); }, s);
             if (!trouble && !heard.phrases) trouble = "there is no voice in it, or no ears.bin on the card";
             if (!trouble && heard.failed) trouble = "the model did not work";
             if (trouble) break;

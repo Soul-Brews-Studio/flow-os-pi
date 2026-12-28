@@ -15,9 +15,9 @@ No Pi at hand? [The same system runs in your browser](https://soul-brews-studio.
 
 | | |
 |---|---|
-| Display | two looks: a golden porthole, and a voice box. Three processor cores draw them, without the GPU. Each picture stays for whole turns of the monitor: a steady 60, 30, 20 or 15 a second |
+| Display | two looks: a golden porthole, and a voice box. Three processor cores draw them, without the GPU. Each picture stays for whole turns of the monitor: a steady 60, 30, 20 or 15 a second. While text is written there may be fewer, so that it gets more of the processor |
 | Microphone | Samson Go Mic, or another one with 16 bits and one or two channels at 16,000 to 48,000 Hz. It can be pulled out and plugged in again, on a 3 A+ only behind a hub |
-| Microphone HAT | [ReSpeaker 2-Mics Pi HAT](https://wiki.seeedstudio.com/respeaker_2_mics_pi_hat_faq/), both versions, found by itself. Its button changes the look, its lights glow with the voice |
+| Microphone HAT | [ReSpeaker 2-Mics Pi HAT](https://wiki.seeedstudio.com/respeaker_2_mics_pi_hat_faq/), both versions, found by itself. Its button changes the look, its lights glow with a loud voice |
 | Speech to text | Thai. The Pi does it with a model on its card, without any other computer. A computer in your network can do it as well, and then both texts stand under each other |
 | Ethernet | on the Pi 4: an address by DHCP, and a page that shows how the system is |
 | Wi-Fi | 2.4 GHz, WPA2 or open, on a Pi 4 at the same time as the cable. We tried it with a model of the chip that is not part of this repository: **in the emulator here nothing answers where the chip would be** |
@@ -89,8 +89,10 @@ done it, the letters in which they differ are golden. The Pi begins to write in 
 `bench flow` draws the same 300 pictures with 1, 2 and 3 cores, and `bench ears FILE.wav` writes a file from the card down ten times. Checksums say whether
 the result is still the same, and a run during which the processor changed its speed does not count. In an emulator that is always so.
 `bench flow 20 2:5000` makes step 2 of its pictures 5000 us longer, to see whether the numbers say so.
+Whether a version has more to do than the one before shows on a busy computer, too: with `./run up --board 3a+ -icount shift=0,sleep=off` QEMU counts, and its
+clock goes by the work: 1 ns for each instruction, all cores together. "a picture 41.5" in `times` then means 41.5 million. It is slow, and knows nothing about the memory of a real Pi.
 `bar on` puts a white bar on the picture that moves by the same step in each turn of the monitor: film it in slow motion, and pictures that come late show.
-On a computer in the same network `tools/measure.py ADDRESS` asks the Pi for ten minutes and says what to try next, and `tools/board-numbers.py FOLDER ssh ADDRESS`
+On a computer in the same network `tools/measure.py ADDRESS [MINUTES]` asks the Pi for so many minutes (10) and says what to try next, and `tools/board-numbers.py FOLDER ssh ADDRESS`
 asks for everything at once: the log, the loops, the counters, and `bench flow` seven times.
 
 `layer`, `gpu` and `pmu` try hardware that no emulator has. [FIRST-BOOT.md](FIRST-BOOT.md) says how, and what can go wrong.

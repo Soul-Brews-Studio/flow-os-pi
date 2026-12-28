@@ -10,7 +10,7 @@
 # The key belongs into flow.txt on the card, as update_key.
 set -euo pipefail
 address=${1:-}; kernel=${2:-}; wait=${WAIT:-180}
-[ -n "$address" ] || { sed -n '2,11p' "$0"; exit 2; }
+[ -n "$address" ] || { sed -n '2,10p' "$0"; exit 2; }
 read -ra ssh <<< "${SSH:-ssh}"
 pi() { "${ssh[@]}" -o ConnectTimeout=5 -o ServerAliveInterval=5 -o ServerAliveCountMax=3 "$address" "$@"; }
 sum() { if command -v sha256sum > /dev/null; then sha256sum "$1"; else shasum -a 256 "$1"; fi | cut -c1-64; }
@@ -22,6 +22,7 @@ if [ -z "$kernel" ]; then
   kernel=$(cd "$(dirname "$0")/.." && pwd)/.work/out/kernel8.img
   case $(value board) in *"Pi 4"*) kernel=${kernel%.img}-rpi4.img ;; esac
 fi
+[ -f "$kernel" ] || { echo "there is no file $kernel"; exit 1; }
 version=$(LC_ALL=C grep -a -o 'FLOW-KERNEL FOR BOARD [0-9] VERSION [!-~]*' "$kernel" | head -1 | cut -d ' ' -f 6) || true
 [ -n "$version" ] || { echo "$kernel is no kernel of this system"; exit 1; }
 echo "$address has version $before, and gets $version"
@@ -33,8 +34,9 @@ until state=$(pi state 2> /dev/null < /dev/null) && [ "$(value tried)" = true ] 
   sleep 1
 done
 echo "version $version answers after $((SECONDS - end + wait)) seconds"
-[ -z "${TRY:-}" ] || exit 0
+[ -z "${TRY:-}" ] || { echo "it runs from the memory only. \"ssh $address keep\" writes it onto the card; \"ssh $address reboot\" or the power switch brings $before back"; exit 0; }
 
+echo "now it has to show pictures for a minute, and then it writes itself onto the card. The power may stay on or go off"
 end=$((SECONDS + 90))
 until answer=$(pi keep < /dev/null); do
   case $answer in "not yet"*) ;; *) echo "${answer:-the connection ended}"; exit 1 ;; esac

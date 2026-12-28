@@ -18,10 +18,18 @@ uint64_t turns_number(const struct turns *t, uint64_t us);     // which one that
 bool turns_see(struct turns *t, uint64_t us, unsigned line);   // at this time the monitor was in this line. false: that says nothing
 
 // How long a picture stays, and how fine it is. Slower and coarser at once, finer and faster only when there is time to spare
-struct pace { int turns, least, cell, late, wait, pause; bool odd; };              // late: how many, one of them forgotten each two seconds. wait, pause: seconds
+struct pace {
+    int turns, least, cell, late, wait, pause;                 // late: how many, one of them forgotten each two seconds. wait, pause: seconds
+    float share, failed;                                       // of its time that a picture took before the last try of finer ones, and before one that failed
+    bool odd;
+};
 void pace_start(struct pace *p, int fps, float turn);          // fps: at most so many pictures a second. turn: ms
 void pace_late(struct pace *p, float ms, float turn);          // ms: for a picture, lately
-void pace_second(struct pace *p, float ms, float turn, float reserve);         // once a second. ms: for a picture that three cores have drawn. 0: there was none
+void pace_second(struct pace *p, float ms, float turn);        // once a second. ms: for a picture that three cores have drawn. 0: there was none
+
+// While text is written, core 3 does nothing else, and two cores draw. So many turns a picture stays then: a fifth of the time is left for cores 1 and 2 to
+// help with the text. two: ms for a picture by two cores, 0 if nobody knows it yet. three: by three. lost: ms of each picture in which core 1 cannot help
+int pace_writing(const struct pace *p, float two, float three, float lost, float turn);
 
 #ifdef __cplusplus
 }

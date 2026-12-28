@@ -10,6 +10,16 @@ public:
     void Run(void) override;
     void print(const char *fmt, ...) __attribute__((format(printf, 2, 3)));
     virtual bool gone(void) { return false; }                  // nobody is there any more who would read an answer: a long command can stop
+    // A long command asks this now and then: nobody is there any more, or somebody has typed Ctrl-C. What else gets typed waits until it has ended
+    bool stopped(void)
+    {
+        char c;
+        while (!halted && !quiet && early_n < (int)sizeof early && read(&c, 1) > 0) {
+            if (c == 3) halted = true, early_n = 0;
+            else early[early_n++] = c;
+        }
+        return halted || gone();
+    }
     virtual bool leave(void) { return false; }                 // "exit". false: behind this shell there is nothing to go back to
     virtual void goodbye(void) { }                             // the Pi starts again in a moment
     virtual bool updates(void) { return false; }               // whoever is there may bring a new system
@@ -28,10 +38,13 @@ protected:
     bool quiet = false;                                        // a program is at the other end: it wants the answers and nothing else
     bool over = false;
     int status = 0;                                            // of the last command
+    bool halted = false;                                       // Ctrl-C while a command runs
 
 private:
     bool tell_log(void);
     int failed = 0;
+    char early[64];                                            // typed while a command runs
+    int early_n = 0;
     char out[4200];
 };
 

@@ -43,6 +43,14 @@ static void add_spent(struct json *j, const char *name, const struct spent &s)
     add(j, "\"%s\":{\"n\":%u,\"ms\":%.3f,\"most\":%.3f}", name, s.n, s.n ? (double)s.us / s.n / 1000 : 0., s.most / 1000.);
 }
 
+static void add_shown(struct json *j, const struct times &t)
+{
+    add_spent(j, "flip", t.flip);
+    add(j, ",\"odd\":%u,\"held\":[", t.odd);
+    for (int i = 0; i < TIMES_HELD; i++) add(j, "%s%u", i ? "," : "", t.held[i]);
+    add(j, "]");
+}
+
 static void add_times(struct json *j)                          // the command "times" shows the same
 {
     const struct times all = times();
@@ -57,13 +65,13 @@ static void add_times(struct json *j)                          // the command "t
             for (int core = 0; core < CORES; core++) add(j, "%s%.3f", core ? "," : "", (double)t.draw[core][step].us / n);       // ms of a picture
             add(j, "]}");
         }
+        add(j, ",");
+        add_shown(j, t);
         add(j, "}");
     }
     add(j, ",");
-    add_spent(j, "flip", all.flip);
-    add(j, ",\"held\":[");
-    for (int i = 0; i < TIMES_HELD; i++) add(j, "%s%u", i ? "," : "", all.held[i]);
-    add(j, "],\"phrase\":{\"n\":%u,\"waited\":%u,\"worked\":%u,\"pieces\":[", all.phrases, all.waited_ms, all.worked_ms);
+    add_shown(j, all);
+    add(j, ",\"phrase\":{\"n\":%u,\"waited\":%u,\"worked\":%u,\"pieces\":[", all.phrases, all.waited_ms, all.worked_ms);
     for (int core = 0; core < CORES; core++) add(j, "%s%u", core ? "," : "", all.phrase_pieces[core]);
     add(j, "]}}");
 }

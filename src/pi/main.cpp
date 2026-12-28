@@ -168,6 +168,7 @@ int main(void)
 #endif
 
     loops_start();
+    let_others(100);                                           // the serial port says all of this. If the Pi hangs where it asks the monitor, these are the last lines
     if (screen_open(settings.width, settings.height)) {
         shell_start(NULL);
         cores_start();

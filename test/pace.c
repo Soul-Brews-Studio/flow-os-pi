@@ -66,7 +66,7 @@ static struct pace play(double hz, double coarse, int seconds, int *changes, int
             if (ms > p.turns * turn) pace_late(&p, (float)ms, (float)turn), *late += s >= seconds / 2, left -= turn;
         }
         ms = coarse * (p.cell == 8 ? 1 : 2.2);
-        pace_second(&p, (float)ms, (float)turn, 1.5f);
+        pace_second(&p, (float)ms, (float)turn);
         *changes += s >= seconds / 2 && (p.turns != before.turns || p.cell != before.cell);
     }
     return p;
@@ -80,7 +80,9 @@ static void the_pace(void)
     struct pace p = play(60, 5, 600, &changes, &late);
     check(p.turns == 1 && p.cell == 4 && !changes && !late, "a fast computer: 60 pictures a second, the finest ones, and it stays so");
     p = play(60, 21, 600, &changes, &late);
-    check(p.turns == 2 && changes <= 4 && late <= 9, "21 ms for a picture: each stays for two turns. It tries finer ones, and ever more rarely");
+    check(p.turns == 2 && !changes && !late, "21 ms for a picture: each stays for two turns. It tries finer ones once, and that was too much");
+    for (int s = 0; s < 5; s++) pace_second(&p, 18, 16.7f);
+    check(p.cell == 4, "they have become cheaper: another try");
     p = play(60, 70, 600, &changes, &late);
     check(p.turns >= 5 && !changes && !late, "70 ms: slower, but steady");
     bool steady = true;
@@ -89,6 +91,29 @@ static void the_pace(void)
         steady &= changes <= 8 && late <= 24 && p.turns >= 1 && p.turns <= 13 && (p.cell == 4 || p.cell == 8);
     }
     check(steady, "from 2 to 150 ms for a picture: in the second hour it tries another pace four times at most");
+
+    bool back = true;
+    for (float ms = 9; ms < 15; ms += 0.1f) {                  // the start of the system makes some pictures late
+        p = started(60, 60);
+        for (int i = 0; i < 3; i++) pace_late(&p, ms > 13.4f ? ms : 13.4f, 16.7f);
+        back &= p.turns == 2;
+        for (int s = 0; s < 32; s++) pace_second(&p, ms, 16.7f);
+        back &= p.turns == 1;
+    }
+    check(back, "up to 15 ms for a picture: some late ones, and half a minute later it is back at 60 a second");
+
+    p = started(60, 60);
+    bool enough = true, known = true;
+    for (float ms = 1; ms < 60; ms += 0.1f) {
+        while ((float)p.turns * 16.7f < ms) p.turns++;
+        const int turns = pace_writing(&p, 0, ms, 0, 16.7f);
+        enough &= turns >= p.turns && (float)turns * 16.7f >= ms * 1.5f * 1.25f && (turns == p.turns || (float)(turns - 1) * 16.7f < ms * 1.5f * 1.25f);
+        known &= pace_writing(&p, ms * 1.5f, 1, 0, 16.7f) == turns;
+    }
+    check(enough, "while text is written each picture stays as short as possible, but so long that a fifth of the time is left");
+    check(known, "and once the time of two cores is known, that one counts");
+    p = started(60, 60);
+    check(pace_writing(&p, 0, 0, 0, 16.7f) == 1 && pace_writing(&p, 1e6f, 0, 0, 16.7f) == 12, "nothing known yet: as before. Never rarer than five a second");
 
     p = started(60, 60), p.cell = 4;
     pace_late(&p, 15, 16.7f), pace_late(&p, 15, 16.7f);

@@ -61,14 +61,31 @@ static void count(double time)                                 // in the counter
     owed = 0;
 }
 
+// Core 2 is not here. But so long it could have begun a piece of speech: it has been called, and there is time for one before a picture needs it.
+// run.sh lets us see these two of cores.cpp
+extern uint64_t until __asm__("_ZL4rest");
+extern uint32_t piece __asm__("_ZL5piece");
+static double helps;
+static bool called;
+void CMultiCoreSupport::SendIPI(unsigned to, unsigned) { called |= to == 2; }
+
+static void core_2(double time)
+{
+    const double left = (double)until - piece - us;
+    if (!speech_thinks() || left <= 0) called = false;         // it sleeps until the next call
+    if (called) helps += time < left ? time : left;
+}
+
 static void pass(double time)                                  // the core that runs works or waits for so long
 {
     if (core && us + time >= wakes) {
         const double rest = us + time - wakes, now = wakes - us;
+        core_2(now);
         us = wakes, count(now);
         swap();
         return pass(rest);                                     // core 0 has waited for something else meanwhile, or not
     }
+    core_2(time);
     us += time, count(time);
 }
 
@@ -111,7 +128,10 @@ static void lead_again(void)                                   // core 1 begins,
 
 enum { LINES = 1125, BLANK = 45 };
 static double turn, call;                                      // us of the monitor; of a flip. call below 0: it comes back so many us after the page has changed
+static int other_answer;                                       // of 10 answers so many come as with the other kind of firmware
 static bool has_lines;
+static int bad;                                                // the firmware refuses this question, or all of them: -1
+static long seen_page, drawn_page, unseen;                     // the page on the monitor; the one that gets drawn; so many were drawn where nobody sees them, after a "no"
 static long held[8], last_seen;                                // so many pictures stayed for 0, 1, 2 ... real turns
 
 static uint32_t registers[4];
@@ -127,12 +147,17 @@ bool CBcmPropertyTags::GetTags(void *what, unsigned)
 {
     auto m = (uint32_t *)what;
     const long next = (long)(us / turn) + 1;
+    if (bad == -1 || m[0] == (uint32_t)bad) return unseen += bad && drawn_page != seen_page, false;
+    if (m[0] == 0x48009) seen_page = m[4] / 720;
     if (m[0] == 0x48003) m[18] = 32, m[30] = 1 << 20, m[31] = m[8] * m[9] * 4, m[35] = m[8] * 4;
     if (m[0] == 0x4800e) pass((double)next * turn + 20 - us);
     if (m[0] == 0x48009) {
         const long stayed = next - last_seen;
         held[stayed < 7 ? stayed : 7]++, last_seen = next;
-        pass(call < 0 ? (double)next * turn - call - us : call);
+        static uint32_t dice = 1;
+        dice = dice * 1103515245 + 12345;
+        const bool waits = (call < 0) != ((int)(dice >> 16) % 10 < other_answer);
+        pass(waits ? (double)next * turn + 20 - us - (call < 0 ? call + 20 : 0) : call < 0 ? 50 : call);
     }
     return true;
 }
@@ -150,14 +175,16 @@ static void plug(double hz, bool lines)
 static double work;                                            // us for a picture with the coarsest soft parts, on one core
 static double more[4];                                         // us that a part takes longer on purpose: what is before the steps, and the steps
 static int fine = 8;
+static bool two;                                               // this picture is drawn by two cores, as it was begun while core 3 writes down text
 struct flow { int none; };
 size_t flow_size(int, int) { return sizeof(struct flow); }
 struct flow *flow_start(void *memory, int, int) { return (struct flow *)memory; }
 void flow_quality(struct flow *, int cell) { fine = cell; }
-void flow_over(struct flow *, void (*)(void *, uint32_t *, size_t, int, int, int), void *) { }
-void flow_frame(struct flow *, const struct flow_look *, uint32_t *, size_t) { pass(work / 100 + more[0]); }
+static unsigned printed, seen_first;                           // pictures until the shell said something; and from there until "bench" took core 1 for itself
+void flow_over(struct flow *, void (*words)(void *, uint32_t *, size_t, int, int, int), void *) { if (!words && !seen_first) seen_first = 1 + picture().frames - printed; }
+void flow_frame(struct flow *, const struct flow_look *, uint32_t *to, size_t) { two = speech_thinks(), drawn_page = (to - screen_page(0)) / (1280 * 720), pass(work / 100 + more[0]); }
 int flow_pieces(const struct flow *, int) { return 10; }
-void flow_piece(struct flow *, int step, int) { pass(work * (fine == 8 ? 1 : 2.2) / 10 * (step == 2 ? .8 : .1) + more[1 + step] / 10); }
+void flow_piece(struct flow *, int step, int) { pass(work * (two ? 1.5 : 1) * (fine == 8 ? 1 : 2.2) / 10 * (step == 2 ? .8 : .1) + more[1 + step] / 10); }
 
 // ---- the rest of our kernel
 
@@ -249,6 +276,7 @@ void Shell::print(const char *fmt, ...)
     va_start(a, fmt);
     vsnprintf(said + n, sizeof said - n, fmt, a);
     va_end(a);
+    if (!seen_first) printed = picture().frames;
 }
 static Typing shell;
 
@@ -292,6 +320,40 @@ static void slow_flips(bool lines)                             // nobody knows y
     steady(60, 20, 30, 2, "a firmware that answers at once");
 }
 
+// Some answers come at once and some late, because of the firmware or because somebody else has asked it something. Pictures that are ready in time stay steady
+static void mixed_answers(void)
+{
+    static const struct { double call; int others; } all[] = { { 50, 1 }, { 50, 5 }, { -20, 1 } };
+    for (int writes = 0; writes < 2; writes++)
+        for (const auto &a : all) {
+            plug(60, true);
+            work = 11000, call = a.call, other_answer = a.others;
+            lead_again(), wait(30e6);
+            left = writes << 30, wait(1e6), watch(20);
+            check(held[1 + writes] >= pictures() - (writes ? pictures() / 50 : 3), "the firmware answers %s, but %d of 10 times it does not, %s: all but %ld of %ld pictures stay for %d turns", a.call < 0 ? "when the page has changed" : "at once",
+                  a.others, writes ? "while somebody writes" : "nobody writes", pictures() - held[1 + writes], pictures(), 1 + writes);
+            left = 0, leads = false;
+        }
+    call = 50, other_answer = 0;
+}
+
+static void refusals(void)                                     // a firmware that says no, or nothing: then the pictures have to come all the same
+{
+    plug(60, false);
+    screen.turn = 0, bad = 0x4800e, plug(60, false), bad = 0;
+    steady(60, 5, 60, 1, "a firmware that does not say how long a turn takes");
+    work = 5000;
+    lead_again(), wait(5e6);
+    bad = -1, wait(1e6), unseen = 0;
+    const unsigned before = picture().frames;
+    wait(10e6);
+    const unsigned n = picture().frames - before;
+    check(n > 550 && !unseen, "a firmware that says nothing any more: %u pictures in 10 s, and %ld of them where nobody sees them", n, unseen);
+    bad = 0, wait(1e6), watch(10);
+    check(held[1] > 550, "and when it is there again: %ld pictures in 10 s, one for each turn", held[1]);
+    leads = false;
+}
+
 static void sentences(void)                                    // the later ones get as much help between two pictures as the first
 {
     plug(60, true);
@@ -301,6 +363,63 @@ static void sentences(void)                                    // the later ones
     for (int &d : done) wait(5e6), by_leader = 0, left = 400, wait(4e6), d = by_leader, left = 0, wait(120e6);
     check(done[0] > 200 && done[1] > done[0] * 9 / 10, "core 1 does %d pieces of a phrase between its pictures, and %d of one two minutes later", done[0], done[1]);
     leads = false;
+}
+
+// Somebody says a sentence each 20 s, and writing it down takes 2 s. So many pictures a second while nobody speaks, and while text is written
+static void talk(double ms, double quiet, double writes)
+{
+    plug(60, true);
+    work = ms * 1000;
+    lead_again();
+    wait(3e6);
+    for (int i = 0; i < 4; i++) more[0] = 15000, wait(40000), more[0] = 0, wait(40000);                  // the start makes some pictures late
+    wait(40e6);
+    double rate[2] = { };
+    unsigned odd = 0, helped = 0;
+    enum { TIMES = 12 };
+    for (int i = 0; i < TIMES; i++) {
+        const unsigned before = picture().odd;
+        watch(18), rate[0] += (double)pictures() / 18 / TIMES;
+        by_leader = 0, left = 1 << 30, watch(2), left = 0;
+        rate[1] += (double)pictures() / 2 / TIMES, helped += (unsigned)by_leader;
+        odd += picture().odd - before;
+    }
+    check(fabs(rate[0] - quiet) < quiet / 30 && fabs(rate[1] - writes) < writes / 12 && odd <= TIMES && helped > 100 * TIMES,
+          "%.0f ms for a picture%s: %.1f a second, %.1f while text is written. In four minutes with %d sentences %u stayed for another time than planned, and core 1 did %.0f %% of "
+          "what core 3 does", ms, call < 0 ? ", and a firmware that waits for the monitor" : "", rate[0], rate[1], (int)TIMES, odd, helped * 2000. / (2e6 * TIMES) * 100);
+    leads = false;
+}
+
+static void talks(void)
+{
+    talk(5, 60, 60), talk(11, 60, 30), talk(14, 60, 30), talk(20, 30, 20), talk(28, 30, 15);
+    call = -20;
+    talk(5, 60, 60), talk(11, 60, 30), talk(20, 30, 20), talk(28, 30, 15);
+    call = 50;
+}
+
+// Also if the firmware answers only when the page has changed, which is when the next turn begins. At 60 a second core 1 then stands
+// in the call for all of the time to spare, but not core 2. And no picture may be late because of the help
+static void sentences_and_firmware(void)
+{
+    static const struct { double ms; int fps, turns; } all[] = { { 5, 60, 1 }, { 11, 60, 2 }, { 11, 30, 2 } };
+    for (int lines = 0; lines < 2; lines++)
+        for (int late = -50; late <= 1000; late += late < 0 ? 70 : 980)
+            for (const auto &a : all) {
+                plug(60, lines);
+                call = -late, settings.fps = a.fps, work = a.ms * 1000;
+                lead_again(), wait(10e6);
+                left = 1 << 30, wait(1e6), left = 0, wait(1e6);                                    // from the first one it learns how long two cores take
+                by_leader = 0, helps = 0, left = 1 << 30;
+                watch(10);
+                const double free = 10e3 - pictures() * a.ms * 1.5;                                // ms in which nobody draws
+                check(helps / 1000 > free / 3 && (by_leader * 2 > free / 3 || (a.turns == 1 && late > 0)) && held[a.turns] >= pictures() - 3,
+                      "%s counter, %d a second, %.0f ms for a picture, %s: of %.0f ms without drawing core 1 helps for %d, core 2 can begin something in %.0f, and %ld of %ld pictures stay for %d",
+                      lines ? "with a" : "without a", a.fps, a.ms, late < 0 ? "a flip is answered at once" : late < 100 ? "only when the page has changed" : "1 ms after that",
+                      free, by_leader * 2, helps / 1000, held[a.turns], pictures(), a.turns);
+                left = 0, leads = false;
+            }
+    settings.fps = 60, call = 50;
 }
 
 static void counters(void)
@@ -331,7 +450,8 @@ static void benches(void)
     check(strstr(said, "this counts"), "\"bench ears\": the same checksums ten times");
     open = true, shell.type(bench, "ears", "x.wav");
     check(strstr(said, "this counts"), "and also if somebody has spoken just before it");
-    shell.type(bench, "flow", "30");
+    seen_first = 0, shell.type(bench, "flow", "30");
+    check(seen_first >= 3, "\"bench flow\": %d pictures show what it has said, then core 1 draws for it alone", (int)seen_first - 2);
     check(strstr(said, "this counts") && silent < 1e5, "\"bench flow\": the same checksums, and the connection waits at most %.0f ms for its turn", silent / 1000);
     leaves = us + 1.5e6, shell.type(bench, "flow", "3000");
     check(us < leaves + 1e6, "if somebody goes in the middle of a row it ends %.0f ms later", (us - leaves) / 1000);
@@ -346,8 +466,11 @@ static void parts(void)                                        // a known delay 
         if (late >= 0) more[late] = 5000;
         shell.type(bench, "flow", "10");
         const char *row = strstr(said, "screen ");             // the first one: 1 core, soft parts of 8
-        double all = 0, *p = at[late + 1], most, one, two;
-        if (row) sscanf(strchr(row, ' '), "%lf%lf%lf%lf%lf%lf%lf%lf", &all, &most, &one, &two, p, p + 1, p + 2, p + 3);
+        double n[8] = { }, *p = at[late + 1];                  // the whole, the longest, the two looks, and the parts
+        char *next = row ? (char *)row + 7 : NULL;             // not sscanf: this newlib's took %lf for %f as soon as the program was a little longer
+        for (int i = 0; row && i < 8; i++) n[i] = strtod(next, &next);
+        const double all = n[0];
+        memcpy(p, n + 4, 4 * sizeof *p);
         right &= all > 1 && fabs(all - p[0] - p[1] - p[2] - p[3]) < .01;
         for (int k = 0; k < 4; k++) right &= late < 0 || fabs(p[k] - at[0][k] - (k == late ? 5 : 0)) < .05;
         if (late >= 0) more[late] = 0;
@@ -376,7 +499,7 @@ int main(void)
     plug(60, false);
     cores_start();
     for (int lines = 0; lines < 2; lines++) monitors(lines), slow_flips(lines);          // screen.cpp looks for the counter only once: when it has found one it stays
-    sentences(), counters(), benches(), parts();
+    mixed_answers(), refusals(), sentences(), talks(), sentences_and_firmware(), counters(), benches(), parts();
     meanwhile = new_system;                                    // the last test: core 1 does not come back
     shell.type(bench, "ears", "x.wav");
     return 1;

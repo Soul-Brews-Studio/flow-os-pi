@@ -3,9 +3,10 @@
 to try next. ADDRESS stands on the second line of the Pi's screen, and is something like 192.168.1.50.
 
 Start the Pi again, start this, and say the same sentence now and then: at the beginning, after 5 minutes, and near the end."""
-import json, math, sys, time, urllib.error, urllib.request
+import http.client, json, math, sys, time, urllib.error, urllib.request
 
 EVERY = 2                                                      # seconds
+LOST = OSError, ValueError, KeyError, http.client.HTTPException                        # the last one: an answer that ends too early
 
 
 def ask(address, what, seconds=5):
@@ -18,10 +19,11 @@ def look(address):
     s = json.loads(ask(address, "state"))
     screen, speech, chip, monitor = s["screen"], s["speech"]["by"], s.get("processor", {}), s.get("monitor", {})
     pi = next((w for w in speech if w["name"] == "Pi"), None)
+    times = s.get("times", {})
     return {"at": time.monotonic(), "up": s["up"], "version": s["version"], "board": s["board"], "size": f"{screen['width']}x{screen['height']}", "fps": screen["fps"], "ms": screen["ms"],
             "cell": screen["cell"], "speaking": s["sound"]["speaking"] or bool(pi and pi["busy"]), "written": pi["written"] if pi else 0, "sentence": pi["ms"] / 1000 if pi else None,
             "mhz": chip.get("mhz") or None, "weak": chip.get("weak"), "hot": chip.get("hot"), "degrees": s["temperature"], "turn": monitor.get("turn"), "wanted": monitor.get("wanted"),
-            "held": s.get("times", {}).get("held")}
+            "held": times.get("quiet", {}).get("held") or times.get("held")}       # while text is written each picture may stay longer, on purpose
 
 
 def usual(values):
@@ -73,14 +75,14 @@ def advice(rows, looks, log):
     elif b >= 30.5 and trembles: said.append("FPS between 30 and 59, and not all pictures stay for the same time, so it trembles. Try fps = 30 in flow.txt.")
     else: said.append(f"FPS of {b:.0f}, and {goal:.0f} are wanted: too much work for a picture. Try screen = 960x540 in flow.txt: 56 % of the pixels, softer letters.")
     c = last.get("speaking")
-    if b and c and c < b * .95: said.append(f"While somebody speaks it is slower: {c:.0f} and not {b:.0f}.")
+    if b and c and c < b * .95: said.append(f"While somebody speaks it is slower: {c:.0f} and not {b:.0f}. That is meant to be so: then the text gets more of the processor.")
     return said
 
 
 def main(address, minutes):
     try:
         looks = [look(address)]
-    except (OSError, ValueError, KeyError) as e:
+    except LOST as e:
         sys.exit(f"nobody answers at http://{address}/state as this system does: {e}")
     begin, l = looks[0]["at"], looks[0]
     print(f"{l['board']}, version {l['version']}, {l['size']}. It asks for {minutes:g} min. Say the same sentence now and then", file=sys.stderr)
@@ -90,7 +92,7 @@ def main(address, minutes):
         time.sleep(EVERY)
         try:
             l = look(address)
-        except (OSError, ValueError, KeyError):                # Wi-Fi: once in a while an answer gets lost
+        except LOST:                                           # Wi-Fi: once in a while an answer gets lost
             lost += 1
             continue
         if l["up"] < looks[-1]["up"]: sys.exit("the Pi has started again meanwhile: none of this counts")
@@ -108,7 +110,7 @@ def main(address, minutes):
         since = m * 60
     try:
         log = ask(address, "log", 20)
-    except OSError:
+    except LOST:
         log = ""
     print(f"{l['board']}, version {l['version']}, {l['size']}, {len(looks)} answers{f', {lost} lost' if lost else ''}\n")
     print("| | FPS quiet | FPS speaking | seconds for a sentence | MHz | degrees | ms for a picture | soft part | turns of the monitor for a picture |\n|---|---|---|---|---|---|---|---|---|")
@@ -125,6 +127,10 @@ def main(address, minutes):
 if __name__ == "__main__":
     if len(sys.argv) not in (2, 3): sys.exit(__doc__)
     try:
-        main(sys.argv[1].removeprefix("http://").strip("/"), float(sys.argv[2]) if len(sys.argv) > 2 else 10)
+        minutes = float(sys.argv[2]) if len(sys.argv) > 2 else 10
+    except ValueError:
+        sys.exit(__doc__)
+    try:
+        main(sys.argv[1].removeprefix("http://").strip("/"), minutes)
     except KeyboardInterrupt:
         sys.exit("stopped")

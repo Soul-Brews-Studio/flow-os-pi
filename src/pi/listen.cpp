@@ -93,6 +93,7 @@ static struct writer *pi;                                      // the one with t
 static volatile bool idle;                                     // it waits for work
 static volatile bool guess;                                    // it has a guess, and nobody knows yet if it is right
 static uint64_t guess_first;                                   // where its sound begins
+static uint32_t upto;                                          // when the microphone's sound was recorded that was heard last. It may have stopped since
 
 static bool guess_fits(const struct phrase *p) { return guess && p->samples == pi->now.samples && p->first == guess_first; }
 
@@ -110,16 +111,17 @@ static void guess_look(const struct phrase *p, const int16_t *sound)       // wh
     if (!guess_fits(p)) guess_wrong();
     if (guess || !idle || p->silent < PHRASE_AFTER || pi->now.number || pi->next.number) return;
     memcpy(pi->now.sound, sound, (size_t)p->samples * sizeof *sound);
-    pi->now.samples = p->samples, guess_first = p->first;
+    pi->now.samples = p->samples, pi->now.ended = upto - (uint32_t)p->silent, guess_first = p->first;
     guess = true;
 }
 
 static void hand_out(const struct phrase *p, const int16_t *sound, uint32_t ended)     // ended: when the last word was over
 {
+    const bool right = guess_fits(p);
+    if (right) ended = pi->now.ended;                          // the same last word, and surely before the writing began
     struct spoken *k = &kept[++phrases % KEPT];
     memset(k, 0, sizeof *k);
     k->number = phrases, k->ended = ended, k->seconds = (float)p->samples / PHRASE_RATE;
-    const bool right = guess_fits(p);
     if (!right) guess_wrong();
     for (struct writer *w = writer; w < writer + writers; w++) {
         struct job *j = right && w == pi ? &w->now : &w->next;
@@ -424,7 +426,6 @@ static unsigned cut_rate;                                      // for this one t
 static volatile bool reads;                                    // a file, and not the microphone
 static volatile bool stops;                                    // that: somebody said "speech off" meanwhile
 static bool ready;                                             // there are writers, and room for a phrase
-static uint32_t behind;                                        // ms: so much older than now is the microphone's sound that gets heard
 static class Shell *asks;                                      // the one that wants to hear a file. The others have to wait
 static void (*shows)(class Shell *, unsigned number);          // its function for a phrase that is written down
 static bool (*gone)(class Shell *);                            // and: is nobody there any more in this shell?
@@ -432,7 +433,7 @@ static bool (*gone)(class Shell *);                            // and: is nobody
 static void phrase_ready(void)
 {
     if (reads && (stops || gone(asks))) return;
-    hand_out(&cutter, room, reads ? now() : now() - behind - (uint32_t)cutter.ended);      // a file has no clock
+    hand_out(&cutter, room, reads ? now() : upto - (uint32_t)cutter.ended);      // a file has no clock
     if (!reads) return;
     for (int i = 0; i < writers && !gone(asks); )              // a file has time: until everybody has written it down
         if (writer[i].now.number || writer[i].next.number) let_others(20), i = 0;
@@ -581,7 +582,7 @@ public:
         uint64_t at = mic_frames();
         for (;; let_others(20)) {
             struct mic m = mic();
-            if (!on || !m.there || reads) {
+            if (!on || !m.there || m.silent || reads) {        // silent: plugged in, but it sends nothing. Then no pause ever ends a phrase
                 if (!reads) hear_end();
                 at = m.frames;
                 continue;
@@ -596,7 +597,7 @@ public:
                     at = newest;
                     break;
                 }
-                behind = (uint32_t)((mic_frames() - at - n) * 1000 / m.rate);
+                upto = now() - (uint32_t)((mic_frames() - at - n) * 1000 / m.rate);
                 hear(some, (int)n);
                 at += n;
                 if (++turns > (mic_frames() - at) * 8 / m.rate) turns = 0, let_others();     // the more of it waits, the more at once

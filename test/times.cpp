@@ -35,17 +35,18 @@ int main(void)
     check(is(t.draw[1][0], 2, 40, 30) && is(t.draw[1][2], 1, 7, 7) && is(t.draw[2][0], 1, 50, 50) && !t.draw[1][1].n && !t.draw[0][0].n, "each core and step by itself: how often, together, the longest");
     check(is(t.flip, 1, 4, 4) && is(t.picture, 1, 900, 900) && is(t.step[1], 1, 300, 300) && !t.step[0].n, "flip, picture and its steps");
 
-    core = 1, thinks = true, times_draw(0, 1000), times_picture(2000), thinks = false;
+    core = 1, thinks = true, times_begin_picture(thinks), times_draw(0, 1000), thinks = false, times_picture(2000);        // the phrase is over before the picture
     check(is(times(TIMES_QUIET).draw[1][0], 2, 40, 30) && is(times(TIMES_WRITING).draw[1][0], 1, 1000, 1000) && is(times().draw[1][0], 3, 1040, 1000)
-          && is(times(TIMES_WRITING).picture, 1, 2000, 2000), "while the model works it counts elsewhere, and together it is the sum");
+          && is(times(TIMES_WRITING).picture, 1, 2000, 2000), "while the model works it counts elsewhere, all of a picture as it was when that began, and together it is the sum");
+    times_begin_picture(thinks);
 
     static const unsigned stayed[] = { 0u, 1u, 1u, 2u, 5u, 6u, 4000000000u };
-    for (unsigned turns : stayed) times_held(turns);
+    for (unsigned turns : stayed) times_held(turns, turns > 1);
     t = times();
-    check(t.held[0] == 1 && t.held[1] == 2 && t.held[2] == 1 && !t.held[3] && !t.held[4] && t.held[5] == 3, "how long pictures stayed: five turns and more are one row");
+    check(t.held[0] == 1 && t.held[1] == 2 && t.held[2] == 1 && !t.held[3] && !t.held[4] && t.held[5] == 3 && t.odd == 4, "how long pictures stayed: five turns and more are one row");
 
-    times_pause(true), times_draw(0, 77), times_flip(77), times_held(3), times_pause(false);
-    check(is(times().draw[1][0], 3, 1040, 1000) && times().flip.n == 1 && !times().held[3], "what \"bench\" does counts nowhere");
+    times_pause(true), times_draw(0, 77), times_flip(77), times_held(3, true), times_pause(false);
+    check(is(times().draw[1][0], 3, 1040, 1000) && times().flip.n == 1 && !times().held[3] && times().odd == 4, "what \"bench\" does counts nowhere");
 
     for (core = 0; core < CORES; core++) for (unsigned i = 0; i <= core; i++) times_hear(100);
     core = 0, times_guess(true), times_guess(false), times_guess(true), times_phrase(300, 2000);
@@ -60,7 +61,7 @@ int main(void)
     check(!t.phrase_pieces[0] && t.phrase_pieces[3] == 1 && t.hear[3].n == 9, "and nothing of a guess that was wrong, or of what the model does once after the start");
 
     ms = 9000, times_new(), ms = 9250, t = times();
-    bool empty = times_since() == 250 && !t.phrases && !t.flip.n && !t.picture.n && !t.guesses_right;
+    bool empty = times_since() == 250 && !t.odd && !t.held[1] && !t.phrases && !t.flip.n && !t.picture.n && !t.guesses_right;
     for (int c = 0; c < CORES; c++) empty &= !t.draw[c][0].n && !t.hear[c].n && !t.phrase_pieces[c];
     check(empty, "\"times new\": all is empty at once, before any core has done something");
     core = 1, times_draw(0, 5), t = times();

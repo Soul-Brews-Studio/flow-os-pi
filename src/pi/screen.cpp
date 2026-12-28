@@ -164,6 +164,7 @@ bool screen_open(int w, int h)
     if (screen.w != w || screen.h != h) say("screen: %dx%d is not possible", w, h);
     collect_writes();
     ask_monitor();
+    if (!screen.turn) say("screen: the firmware does not say how long a turn of the monitor takes. The clock says when one begins, 60 a second");
     char hz[40] = "";
     if (screen.turn) text(hz, sizeof hz, ", monitor with %u Hz", (1000000 + screen.turn / 2) / screen.turn);
     say("screen: %dx%d, %d pages%s", screen.w, screen.h, screen.pages, hz);
@@ -172,11 +173,14 @@ bool screen_open(int w, int h)
 
 uint32_t *screen_page(int page) { return (uint32_t *)(memory + screen.pitch * screen.h * page); }
 
-void screen_flip(int page)
+bool screen_flip(int page)
 {
     asm volatile("dsb sy");                                    // all of it has arrived there
-    if (screen.pages < 2) return;
+    if (screen.pages < 2) return true;
     uint32_t m[] = { 0x48009, 8, 8, 0, (uint32_t)(page * screen.h) };
     CBcmPropertyTags firmware;
-    firmware.GetTags(m, sizeof m);
+    const bool good = firmware.GetTags(m, sizeof m);
+    static bool told;
+    if (!good && !told) told = true, say("screen: the firmware does not show another page. Each picture gets drawn where the monitor shows it, and may look torn");
+    return good;
 }

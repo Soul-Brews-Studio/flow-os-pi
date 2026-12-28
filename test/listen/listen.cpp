@@ -228,9 +228,9 @@ enum { RATE = PHRASE_RATE };
 static std::vector<int16_t> sound;
 static uint64_t sound_from;                                    // when it began (ms)
 static bool plugged = true;
-static uint64_t frozen;                                        // at the end nobody says any more: as many frames as there were then
+static uint64_t frozen, frozen_at;                             // at the end the microphone sends nothing any more: as many frames as there were then
 static uint64_t frames_now(void) { const uint64_t n = (ms - sound_from) * RATE / 1000; return frozen ? frozen : n < sound.size() ? n : sound.size(); }
-struct mic mic(void) { struct mic m = { }; m.there = plugged, m.rate = RATE, m.channels = 1, m.frames = frames_now(); return m; }
+struct mic mic(void) { struct mic m = { }; m.there = plugged, m.rate = RATE, m.channels = 1, m.frames = frames_now(), m.silent = plugged && frozen && ms - frozen_at > 2000; return m; }
 uint64_t mic_frames(void) { return frames_now(); }
 bool mic_copy(uint64_t from, int16_t (*to)[2], unsigned n)
 {
@@ -354,6 +354,7 @@ static void written(uint32_t waited)                           // the phrase tha
 {
     struct heard &h = heard[pi->now.number];
     h.seen = ears_seen(ears);
+    if ((int32_t)waited < 0) wrong("phrase %u was begun %d ms before its last word", pi->now.number, -(int32_t)waited);
     if (h.no_clock) return;                                    // as a file
     if (waited + 40 < least(h.ended, PHRASE_AFTER)) wrong("phrase %u was begun %u ms after its last word", pi->now.number, waited);           // 40: the sound comes in pieces
     if (h.ended >= PHRASE_AFTER) earliest = least(earliest, waited), short_ways += waited < 570;
@@ -390,6 +391,7 @@ static unsigned shown_, files;
 static bool leaves, left;
 static class Shell *const nobody = (class Shell *)&files;
 static class Shell *here(void) { return nobody; }
+static bool calm, rests;                                       // calm: nobody may disturb any more. rests: and nobody does
 
 class Somebody : public CTask
 {
@@ -397,6 +399,7 @@ class Somebody : public CTask
     {
         for (;;) {
             let_others(1000 + chance(9000));
+            while (calm) rests = true, let_others(1000);
             slowness = chance(3) ? chance(8) : chance(80), busy = chance(4) ? 40 : 500;
             switch (chance(6)) {
             case 0: speech_turn(false), let_others(chance(3000)), speech_turn(true); break;
@@ -478,7 +481,14 @@ class Main : public CTask
         for (int i = 0; i < 1000 && !ready; i++) let_others(20);
         if (!ready) return wrong("it does not start");
         while (frames_now() < sound.size() - 1 && (phrases < wanted || right < 3 || vain < 3 || !short_ways)) let_others(100);
-        frozen = frames_now(), speech_turn(true);
+        // The microphone stays plugged in, but in the middle of a guess nothing comes from it any more (see mic.cpp). What was said has to appear all the same
+        for (calm = true; !rests; ) let_others(100);
+        while (!guess && frames_now() < sound.size() - 1) let_others(1);
+        const bool guessed = guess;
+        frozen = frames_now(), frozen_at = ms;
+        while (guess && ms - frozen_at < 20000) let_others(20);
+        check(guessed && !guess, "a microphone that is there but sends nothing any more: the last phrase is over all the same");
+        plugged = !guess;                                      // so that the rest can be looked at
         for (int quiet = 0, i = 0; quiet < 50 && i < 100000; i++) {
             let_others(20);
             const struct speech s = speech();

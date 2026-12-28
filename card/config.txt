@@ -23,5 +23,8 @@ max_framebuffer_height=1800
 disable_splash=1
 initial_turbo=0
 
+# Never add program_usb_boot_mode=1 for a 3 A+: it changes the chip for good. By Raspberry Pi's
+# documentation the board can then not get its system over a USB cable (rpiboot) any more
+
 # For looking for faults with a serial cable (115200 8N1 on GPIO 14 and 15): the firmware tells what it does. Takes longer.
 #uart_2ndstage=1

@@ -29,7 +29,7 @@ public:
     virtual void IPIHandler(unsigned, unsigned) { }
     bool Initialize(void);
     static unsigned ThisCore(void);
-    static void SendIPI(unsigned, unsigned) { }
+    static void SendIPI(unsigned, unsigned);
 };
 
 struct CBcmPropertyTags { bool GetTags(void *m, unsigned size); };
