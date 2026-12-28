@@ -12,7 +12,8 @@ and a Raspberry Pi 3 Model A+.
 3. **Look for:** a rainbow for a moment (only if `config.txt` allows it, see "Before"), then the orb.
 4. **Read the second line on the screen.** After some seconds: `WI-FI: your-network 192.168.1.50   MIC: ReSpeaker 2-Mics Pi HAT V2.0`. That number is ADDRESS
    from here on. Something else stands there: see the table below. A golden line names the line of `flow.txt` with a mistake.
-5. Open `http://ADDRESS/log` in a browser (with `http://`, not `https://`) and load it again until it says `speech: ears.bin, 34.1 MB, is ready`.
+5. Open `http://ADDRESS/log` in a browser (with `http://`, not `https://`) and load it again until it says `speech: words.bin, 28.3 MB, helps it`. What
+   somebody says before that waits until then, so its number of seconds is no good.
 6. **Say a Thai sentence**, half a metre away, then be quiet. The text comes onto the picture, and next to it stands how many seconds it took: note that number.
    The text comes, but the orb hardly moves: the voice is soft. `gain 18` in step 7 helps, or `gain = 18` in `flow.txt`.
 7. On the computer whose key is in `flow.txt`: `ssh ADDRESS`, and `yes` the first time. Type `mem`, `mic`, `times`, then `exit`.
