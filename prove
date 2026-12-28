@@ -77,7 +77,9 @@ def speed(seconds):                                            # pictures a seco
     return (frames() - n) / (time.time() - t)
 
 
-def fast_enough(fps, enough=15):                               # a computer with more to do than it has cores gives the Pi less
+# Pictures come in steps: a monitor with 60 Hz shows each for one, two, three, four turns or more, that is 60, 30, 20, 15 or 12 a second. A limit has to lie
+# between two steps. On one of them a single picture more or less would decide. And a computer with more to do than it has cores gives the Pi less
+def fast_enough(fps, enough=14):
     busy = os.getloadavg()[0] / os.cpu_count()
     return fps >= enough / max(1, busy), f" (this computer has {busy:.1f} times as much to do as cores)" if busy > 1 else ""
 
