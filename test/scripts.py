@@ -25,7 +25,11 @@ def too_new(text):
 
 
 bad = [f"{p.name} has the name of a module of Python" for p in scripts if p.stem in sys.stdlib_module_names]
-if sys.version_info >= (3, 12):                                 # an older one says so by itself when it gets such a script
+if sys.version_info < (3, 12):                                  # it says so by itself
+    for p in scripts:
+        try: compile(p.read_text(encoding="utf-8"), p.name, "exec")
+        except SyntaxError as e: bad.append(f"{p.relative_to(LAB)}, line {e.lineno}: {e.msg}")
+else:
     new = '''f"{a["b"]}"\nf"{f"{a}"}"\nf"{'"'}"\nf"{a['\\n']}"\nf"{\na}"\n'''
     old = '''f"{a['b']} {{ \\n" "{}"\nf\'\'\'{a["b"]} {a['c']}\'\'\'\nf"{f'{a}'}"\n'''
     assert len(too_new(new)) == 5 and not too_new(old), (too_new(new), too_new(old))
